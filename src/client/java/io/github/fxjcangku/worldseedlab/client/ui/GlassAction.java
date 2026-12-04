@@ -5,11 +5,13 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
-/** 半透明操作按钮；绘制比例与原生点击、键盘焦点区域保持一致。 */
+/**
+ * Lumina Studio 弹簧微交互按钮与侧边导航栏项组件。
+ */
 public final class GlassAction extends AbstractWidget {
     private final Font font;
     private final Supplier<String> text;
@@ -19,18 +21,25 @@ public final class GlassAction extends AbstractWidget {
     private final int logicalHeight;
     private final float contentScale;
     private boolean tab;
+    private boolean navRail;
+    private final LuminaLayout.SpringFloat hoverSpring = new LuminaLayout.SpringFloat(18f);
+    private long lastFrameNanos = System.nanoTime();
 
     public GlassAction(int x, int y, int width, int height, Font font,
                        Supplier<String> text, Runnable action, boolean primary) {
         this(x, y, width, height, font, text, action, primary, 1f);
     }
 
-    public GlassAction asTab() { tab = true; return this; }
+    public GlassAction asTab() {
+        this.tab = true;
+        return this;
+    }
 
-    /**
-     * x/y 已是屏幕坐标，宽高是逻辑排版尺寸；原生控件尺寸与绘制使用同一比例。
-     * 地图等原有页面继续使用默认 1 倍构造方法，不受控制台缩放影响。
-     */
+    public GlassAction asNavRail() {
+        this.navRail = true;
+        return this;
+    }
+
     public GlassAction(int x, int y, int width, int height, Font font,
                        Supplier<String> text, Runnable action, boolean primary, float contentScale) {
         super(x, y, Math.max(1, Math.round(width * contentScale)),
@@ -47,35 +56,81 @@ public final class GlassAction extends AbstractWidget {
     @Override
     protected void extractWidgetRenderState(GuiGraphicsExtractor g, int mouseX,
                                             int mouseY, float delta) {
+        long now = System.nanoTime();
+        float dt = (now - lastFrameNanos) * 1e-9f;
+        lastFrameNanos = now;
+        float hoverT = hoverSpring.update((active && (isHovered() || isFocused())) ? 1f : 0f, dt);
+
         g.pose().pushMatrix();
         try {
             g.pose().translate(getX(), getY());
             g.pose().scale(contentScale, contentScale);
-            extractSurface(g);
+            extractSurface(g, hoverT);
         } finally {
             g.pose().popMatrix();
         }
     }
 
-    /** 文字和装饰随按钮整体缩放，不在缩小时保留会溢出的原始字体尺寸。 */
-    private void extractSurface(GuiGraphicsExtractor g) {
+    private void extractSurface(GuiGraphicsExtractor g, float hoverT) {
         int x = 0, y = 0, w = logicalWidth, h = logicalHeight;
-        boolean highlighted = isHovered() || isFocused();
-        int edge = !active ? 0x20FFFFFF : primary ? 0x9EB799F2
-                : highlighted ? 0x80C4CAE0 : 0x3FC4CAE0;
-        int surface = !active ? 0x122C3040 : primary ? 0x665D487F
-                : highlighted ? 0x405A6077 : 0x1C949BB4;
-        if (tab) {
-            if (highlighted) GlassUi.rounded(g, x, y, w, h - 3, 6, 0x18C6B5FF);
-            if (primary) GlassUi.rounded(g, x + 16, h - 3, w - 32, 2, 1, GlassUi.CYAN);
-        } else {
-            GlassUi.rounded(g, x, y, w, h, 7, surface);
-            GlassUi.outline(g, x, y, w, h, 7, edge);
+        String raw = text.get();
+
+        if (navRail) {
+            if (hoverT > 0.02f && !primary) {
+                GlassUi.rounded(g, x, y, w, h, 8, LuminaLayout.scaleAlpha(0x287DD3FC, hoverT));
+            }
+            int textColor = !active ? 0xFF64748B
+                    : primary ? GlassUi.TEXT
+                    : LuminaLayout.lerpArgb(GlassUi.MUTED, GlassUi.TEXT, hoverT);
+            GlassUi.text(g, font, raw, x + 12, y + (h - GlassUi.FONT_HEIGHT) / 2 - 1, w - 20, textColor);
+            return;
         }
-        String label = GlassUi.fit(font, text.get(), w - 14);
+
+        if (tab) {
+            int bg = primary ? 0x3638BDF8 : LuminaLayout.scaleAlpha(0x2894A3B8, hoverT);
+            if ((bg >>> 24) > 0) {
+                GlassUi.rounded(g, x, y, w, h, 7, bg);
+            }
+            if (primary) {
+                GlassUi.outline(g, x, y, w, h, 7, 0x707DD3FC);
+                GlassUi.rounded(g, x + 12, h - 3, Math.max(8, w - 24), 2, 1, GlassUi.CYAN);
+            }
+            String label = GlassUi.fit(font, raw, w - 12);
+            int tx = x + (w - GlassUi.width(font, label)) / 2;
+            int tc = !active ? 0xFF64748B : primary ? GlassUi.CYAN : LuminaLayout.lerpArgb(GlassUi.MUTED, GlassUi.TEXT, hoverT);
+            GlassUi.text(g, font, label, tx, y + (h - GlassUi.FONT_HEIGHT) / 2 - 1, w - 12, tc);
+            return;
+        }
+
+        int radius = Math.min(8, h / 2);
+        int surface;
+        int edge;
+        int textColor;
+
+        if (!active) {
+            surface = 0x241E293B;
+            edge = 0x1E94A3B8;
+            textColor = 0xFF64748B;
+        } else if (primary) {
+            surface = LuminaLayout.lerpArgb(0x520EA5E9, 0x7A22D3EE, hoverT);
+            edge = LuminaLayout.lerpArgb(0x8838BDF8, 0xCCBAE6FD, hoverT);
+            textColor = 0xFFF8FAFC;
+        } else {
+            surface = LuminaLayout.lerpArgb(0x361E293B, 0x5C334155, hoverT);
+            edge = LuminaLayout.lerpArgb(0x3894A3B8, 0x80CBD5E1, hoverT);
+            textColor = LuminaLayout.lerpArgb(0xFFE2E8F0, 0xFFFFFFFF, hoverT);
+        }
+
+        GlassUi.rounded(g, x, y, w, h, radius, surface);
+        GlassUi.outline(g, x, y, w, h, radius, edge);
+        if (active && w > radius * 2 + 4) {
+            int glossAlpha = primary ? 0x44 : (int) (0x18 + 0x20 * hoverT);
+            g.fill(x + radius, y + 1, x + w - radius, y + 2, (glossAlpha << 24) | 0xFFFFFF);
+        }
+
+        String label = GlassUi.fit(font, raw, w - 12);
         int textX = x + (w - GlassUi.width(font, label)) / 2;
-        GlassUi.text(g, font, label, textX, y + (h - GlassUi.FONT_HEIGHT) / 2 - 1, w - 14,
-                !active ? 0xFF858A9D : primary ? GlassUi.CYAN : GlassUi.TEXT);
+        GlassUi.text(g, font, label, textX, y + (h - GlassUi.FONT_HEIGHT) / 2 - 1, w - 12, textColor);
     }
 
     @Override
@@ -86,7 +141,6 @@ public final class GlassAction extends AbstractWidget {
         }
     }
 
-    /** 自定义外观仍保留原生 Tab 焦点以及 Enter / 空格激活。 */
     @Override
     public boolean keyPressed(KeyEvent event) {
         if (!active || !isFocused() || !event.isConfirmation()) return false;
