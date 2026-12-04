@@ -66,7 +66,7 @@ public final class MapTileArchive {
     }
 
     private static Path surfaceVersionRoot(Path root, String version) {
-        if (!"26.1.2".equals(version) && !"26.2".equals(version)) {
+        if (!"26.1.2".equals(version) && !"26.2".equals(version) && !"26.3".equals(version)) {
             throw new IllegalArgumentException("unsupported surface map game version");
         }
         return root.resolve("surface").resolve(version);
