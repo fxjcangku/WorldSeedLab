@@ -11,7 +11,7 @@ public record SurfaceChunkSample(String worldFingerprint, String dimension, Stri
     public SurfaceChunkSample {
         new DimensionProfile(worldFingerprint, dimension, clientVersion, minY, maxYExclusive,
                 minY, false, false, null, observedAt);
-        if (!clientVersion.equals("26.1.2") && !clientVersion.equals("26.2")) {
+        if (!clientVersion.equals("26.1.2") && !clientVersion.equals("26.2") && !clientVersion.equals("26.3")) {
             throw new IllegalArgumentException("unsupported surface map game version");
         }
         heights = List.copyOf(heights);
