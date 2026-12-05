@@ -4,7 +4,7 @@ import java.util.Set;
 
 /** 所有目标版本共用的Java运行门槛和明确版本白名单。 */
 public final class BootstrapCheck {
-    private static final Set<String> TARGETS = Set.of("26.1.2", "26.2", "26.3");
+    private static final Set<String> TARGETS = Set.of("26.2", "26.3");
 
     private BootstrapCheck() {
     }

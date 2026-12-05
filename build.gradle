@@ -8,7 +8,7 @@ import java.util.Properties
 group = project.maven_group
 version = project.mod_version
 
-def supportedVersions = ['26.1.2', '26.2', '26.3']
+def supportedVersions = ['26.2', '26.3']
 def targetMinecraft = providers.gradleProperty('mcVersion').orElse('26.2').get()
 if (!supportedVersions.contains(targetMinecraft)) {
     throw new GradleException("Unsupported Minecraft target: ${targetMinecraft}. Expected one of ${supportedVersions}")
@@ -45,6 +45,8 @@ dependencies {
     minecraft "com.mojang:minecraft:${targetMinecraft}"
     implementation "net.fabricmc:fabric-loader:${loaderVersion}"
     implementation "net.fabricmc.fabric-api:fabric-api:${fabricApiVersion}"
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
 java {
@@ -81,10 +83,8 @@ tasks.named('check') {
     dependsOn tasks.named('coreSmokeTest')
 }
 
-// CoreSmokeTest is a standalone JavaExec acceptance test; no JUnit methods exist yet.
-// Gradle 9 would otherwise treat the empty built-in JUnit discovery as an error.
 tasks.named('test', Test) {
-    failOnNoDiscoveredTests = false
+    useJUnitPlatform()
 }
  
 // 仅编译目标版本的真实 Mojmap 适配层；26.3 的 worldgen 和旧两版接口不同。

@@ -1,35 +1,54 @@
 package io.github.fxjcangku.worldseedlab.client;
 
-import io.github.fxjcangku.worldseedlab.client.ui.GlassDashboard;
 import io.github.fxjcangku.worldseedlab.client.probe.AutoDesertFootprintController;
+import io.github.fxjcangku.worldseedlab.client.probe.ClientStrataGradientProbe;
 import io.github.fxjcangku.worldseedlab.client.probe.WorldProbeController;
+import io.github.fxjcangku.worldseedlab.client.ui.GlassDashboard;
+import io.github.fxjcangku.worldseedlab.client.ui.WslCommandCenterScreen;
+import io.github.fxjcangku.worldseedlab.client.web.LocalLoopbackWebBridge;
+import io.github.fxjcangku.worldseedlab.core.evidence.AgentForensicRecorder;
 import net.minecraft.client.Minecraft;
 
-/** Minecraft 26.2 relocated the screen setter into Gui. */
+/** Minecraft 26.2 screen router using client.gui.setScreen(...). */
 public final class PlatformScreens {
     private static AutoDesertFootprintController automatic;
 
     private PlatformScreens() {}
 
-    /** F8/聊天与地图返回都复用唯一的一键自动扫描状态机。 */
     public static void registerAutomatic(AutoDesertFootprintController controller) {
-        if (controller == null) throw new IllegalArgumentException("自动取证控制器缺失");
         automatic = controller;
     }
 
-    /** 旧版地图返回入口仍保留，不重复创建或重置自动控制器。 */
     public static void open(Minecraft minecraft, WorldProbeController controller) {
-        if (automatic == null) throw new IllegalStateException("客户端自动取证尚未初始化");
         open(minecraft, controller, automatic);
     }
 
-    public static void open(Minecraft minecraft, WorldProbeController controller,
-                            AutoDesertFootprintController automatic) {
-        minecraft.gui.setScreen(new GlassDashboard(controller, automatic));
+    public static void open(Minecraft minecraft, WorldProbeController controller, AutoDesertFootprintController auto) {
+        minecraft.gui.setScreen(new GlassDashboard(controller, auto));
     }
 
-    /** 26.2 原生 GUI 入口。 */
     public static void openMap(Minecraft client, WorldProbeController controller) {
-        open(client, controller);
+        client.gui.setScreen(new GlassDashboard(controller, automatic));
+    }
+
+    public static void openCommandCenter(
+            Minecraft client,
+            WorldProbeController probe,
+            AutoDesertFootprintController auto,
+            ClientStrataGradientProbe strata,
+            LocalLoopbackWebBridge webBridge
+    ) {
+        openCommandCenter(client, probe, auto, strata, webBridge, null);
+    }
+
+    public static void openCommandCenter(
+            Minecraft client,
+            WorldProbeController probe,
+            AutoDesertFootprintController auto,
+            ClientStrataGradientProbe strata,
+            LocalLoopbackWebBridge webBridge,
+            AgentForensicRecorder forensicRecorder
+    ) {
+        client.gui.setScreen(new WslCommandCenterScreen(probe, auto, strata, webBridge, forensicRecorder));
     }
 }
