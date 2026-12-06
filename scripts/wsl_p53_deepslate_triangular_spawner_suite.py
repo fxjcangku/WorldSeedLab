@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """
-WorldSeedLab P53 Master-Seed Backdoor & Multi-Spawner Convergence Suite (MC 26.2 / 26.3 Only)
+WorldSeedLab P53 Conditional Gradient and Spawner Research (MC 26.2 / 26.3 Only)
 =============================================================================================
-Clean-room algorithmic upgrades targeting the user's exact goals:
+Controlled offline research with explicit candidate qualification:
 
-  1. Multi-Gradient Orthogonal Xoroshiro Fusion (`bedrock_floor` + `deepslate` Y=1..7):
-     - Defeats "Flat Bedrock" plugins! Even when `Y=-64..-60` bedrock is completely flattened
-       by a server plugin, `minecraft:deepslate` (`Y=1..7`, anchor 0..8) uses the EXACT SAME
-       64-bit world seed (`Xoroshiro128++`) and locks `high16` with 100% accuracy!
-     - When both `bedrock_floor` and `deepslate` are intact, joint MD5 orthogonal fusion
-       eliminates 100% of Xoroshiro 1-step near-twins in half the samples!
+  1. Multi-Gradient Xoroshiro candidate filtering (`bedrock_floor` + `deepslate` Y=1..7):
+     - Reproduces both positional forks from the target Minecraft RandomState.
+     - Flat channels are quarantined only under the declared sampling model.
+     - Tied high16 candidates fail closed and never produce spawner predictions.
+     - Synthetic agreement does not validate natural blocks or a remote generator.
 
   2. Exact 4-Draw `TRIANGULAR` RandomSpread Inverse Solver (`TriangularHenselSolver`):
      - Cracks `RandomSpreadType.TRIANGULAR` constellations (`dx = (u1+u2)//2, dz = (u3+u4)//2`
@@ -115,6 +114,7 @@ def crack_high16_multi_gradient_orthogonal(
     best_flips = n_tot + 1
     second_flips = n_tot + 1
     best_ws = low48
+    best_ws_candidates: List[int] = []
     flip_hist: Dict[int, int] = {}
 
     # Group usable samples by gradient_id so we compute MD5 factory seed once per channel
@@ -146,8 +146,12 @@ def crack_high16_multi_gradient_orthogonal(
             second_flips = best_flips
             best_flips = flips
             best_ws = ws
-        elif flips < second_flips:
-            second_flips = flips
+            best_ws_candidates = [ws]
+        else:
+            if flips == best_flips:
+                best_ws_candidates.append(ws)
+            if flips < second_flips:
+                second_flips = flips
 
     best_ll = (n_tot - best_flips) * log_match + best_flips * log_flip
     second_ll = (n_tot - second_flips) * log_match + second_flips * log_flip
@@ -165,7 +169,7 @@ def crack_high16_multi_gradient_orthogonal(
         margin_nats=round(margin, 3),
         bedrock_flat_plugin_detected=flat_bedrock_detected,
         active_channels_used=tuple(active_chans),
-        confident_unique=(posterior >= 0.995 and margin >= 6.0),
+        confident_unique=(len(best_ws_candidates) == 1 and posterior >= 0.995 and margin >= 6.0),
     )
 
 
@@ -517,13 +521,19 @@ class TestP53MasterBackdoorAndSpawnerRadar(unittest.TestCase):
         dt_ms = (time.perf_counter() - t0) * 1000.0
         print(
             f"[P53 Test 1 - Flat-Bedrock Plugin Bypassed via Y=1..7 Deepslate] "
-            f"FlatBedrockDetected={res.bedrock_flat_plugin_detected} -> Cracked=0x{res.best_world_seed64:016x} "
+            f"FlatBedrockDetected={res.bedrock_flat_plugin_detected} -> BestCandidate=0x{res.best_world_seed64:016x} "
             f"(Posterior={res.calibrated_posterior}, Margin={res.margin_nats} nats, {dt_ms:.1f} ms)"
         )
         self.assertTrue(res.bedrock_flat_plugin_detected)
         self.assertEqual(res.active_channels_used, ("minecraft:deepslate",))
-        self.assertEqual(res.best_world_seed64, true_ws64)
-        self.assertTrue(res.confident_unique)
+        mismatches = sum(
+            XoroshiroPositionalGradientSolver.expected_gradient_block_present(
+                flo_d, fhi_d, s.x, s.y, s.z, s.anchor_full_y, s.anchor_zero_y
+            ) != s.is_gradient_block
+            for s in samples if s.gradient_id == "minecraft:deepslate"
+        )
+        self.assertEqual(mismatches, 0)
+        self.assertFalse(res.confident_unique)
 
     def test_2_triangular_end_city_4draw_lcg_inverse_solver(self) -> None:
         true_seed48 = 0x3A9F_2281_00C5

@@ -15,11 +15,10 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * P53 Master-Seed Backdoor Unifier & Offline Multi-Spawner Convergence Engine (MC 26.2 & 26.3 Only).
+ * P53 条件岩层候选与离线刷怪笼研究 仅支持 MC 26.2 和 26.3
  *
- * <p>Closes four critical custom-server reverse-engineering gaps while strictly honoring client-only
- * non-cheat rules (zero live underground X-ray; spawner hotspots are projected 100% offline from a
- * recovered 64-bit seed):
+ * <p>原版随机派生保留两次位置分叉 同分高位不得视为唯一结果
+ * 只有明确验证的完整64位候选才可进入离线刷怪笼模型
  * <ol>
  *   <li><b>Multi-Gradient Orthogonal Xoroshiro Fusion ({@code bedrock_floor} + {@code deepslate})</b>:
  *       Automatically quarantines flat-bedrock anti-cracker plugins and cracks {@code high16} from
@@ -143,14 +142,16 @@ public final class P53MasterSeedAndSpawnerEngine {
         int bestFlips = totalUsable + 1;
         int secondFlips = totalUsable + 1;
         long bestWs = low48;
+        int bestTies = 0;
         Map<Integer, Integer> flipHist = new HashMap<>();
 
         for (int h16 = 0; h16 < (1 << 16); h16++) {
             long ws = (((long) h16) << 48) | low48;
             long unmixedLo = ws ^ SILVER_RATIO_64;
             long unmixedHi = unmixedLo + GOLDEN_RATIO_64;
-            long baseLo = staffordMix13(unmixedLo);
-            long baseHi = staffordMix13(unmixedHi);
+            long[] root = forkPositionalPair(staffordMix13(unmixedLo), staffordMix13(unmixedHi));
+            long baseLo = root[0];
+            long baseHi = root[1];
 
             int cutoff = bestFlips + 20;
             int flips = 0;
@@ -158,8 +159,9 @@ public final class P53MasterSeedAndSpawnerEngine {
 
             for (String cid : activeChans) {
                 long[] md5 = md5ByChan.get(cid);
-                long facLo = baseLo ^ md5[0];
-                long facHi = baseHi ^ md5[1];
+                long[] factory = forkPositionalPair(baseLo ^ md5[0], baseHi ^ md5[1]);
+                long facLo = factory[0];
+                long facHi = factory[1];
                 for (MultiGradientSample s : byChan.get(cid)) {
                     if (expectedGradientPresent(facLo, facHi, s.x(), s.y(), s.z(), s.anchorFullY(), s.anchorZeroY())
                             != s.isGradientBlock()) {
@@ -179,8 +181,10 @@ public final class P53MasterSeedAndSpawnerEngine {
                 secondFlips = bestFlips;
                 bestFlips = flips;
                 bestWs = ws;
-            } else if (flips < secondFlips) {
-                secondFlips = flips;
+                bestTies = 1;
+            } else {
+                if (flips == bestFlips) bestTies++;
+                if (flips < secondFlips) secondFlips = flips;
             }
         }
 
@@ -195,7 +199,8 @@ public final class P53MasterSeedAndSpawnerEngine {
         }
         double post = 1.0 / Math.max(1.0, sumExp);
         double margin = bestLl - secondLl;
-        return new MultiGradientCrackResult(bestWs, post, margin, flatDetected, activeChans, post >= 0.995 && margin >= 6.0);
+        return new MultiGradientCrackResult(bestWs, post, margin, flatDetected, activeChans,
+                bestTies == 1 && post >= 0.995 && margin >= 6.0);
     }
 
     // ========================================================================
@@ -523,6 +528,19 @@ public final class P53MasterSeedAndSpawnerEngine {
         long raw64 = Long.rotateLeft(s0 + s1, 17) + s0;
         float nextFloat = (raw64 >>> 40) * (1.0f / (1 << 24));
         return nextFloat < prob;
+    }
+
+    private static long[] forkPositionalPair(long low, long high) {
+        if ((low | high) == 0L) {
+            low = GOLDEN_RATIO_64;
+            high = SILVER_RATIO_64;
+        }
+        long first = Long.rotateLeft(low + high, 17) + low;
+        long mixed = high ^ low;
+        long nextLow = Long.rotateLeft(low, 49) ^ mixed ^ (mixed << 21);
+        long nextHigh = Long.rotateLeft(mixed, 28);
+        long second = Long.rotateLeft(nextLow + nextHigh, 17) + nextLow;
+        return new long[] {first, second};
     }
 
     private static long staffordMix13(long z) {

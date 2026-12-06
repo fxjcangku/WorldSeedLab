@@ -5,6 +5,7 @@ import io.github.fxjcangku.worldseedlab.core.solver.BedrockRandomModel.Algorithm
 import io.github.fxjcangku.worldseedlab.core.solver.BedrockRandomModel.GradientRule;
 import io.github.fxjcangku.worldseedlab.core.solver.BedrockRandomModel.PositiveBlock;
 import io.github.fxjcangku.worldseedlab.core.solver.BedrockHigh16Search;
+import io.github.fxjcangku.worldseedlab.core.solver.CustomWorldgenSeedCracker;
 import io.github.fxjcangku.worldseedlab.core.solver.Full64BiomeCandidateSearch;
 import io.github.fxjcangku.worldseedlab.core.solver.LegacyLcg48;
 import io.github.fxjcangku.worldseedlab.core.worldgen.WorldgenVersionAdapter;
@@ -84,6 +85,7 @@ public final class P44BedrockMinecraftParityTest {
             }
         }
         verifyGradientBoundaries();
+        verifyCustomGradientModel();
         verifyPositiveOnlyModel();
         verifyLegacyInverse();
         verifyHigh16AndFailures();
@@ -92,6 +94,26 @@ public final class P44BedrockMinecraftParityTest {
                 + " RandomState 基岩随机分支对照通过：" + inspected
                 + " 项；Legacy 两层全部前像、梯度边界、正负Seed各65,536高位和失败保护通过。"
                 + "本结果不代表真实世界方块取证或完整种子域破解。");
+    }
+
+    private static void verifyCustomGradientModel() {
+        long seed = 0xBEEF000000000AABL;
+        for (String name : List.of("minecraft:bedrock_floor", "minecraft:deepslate")) {
+            int lower = name.endsWith("floor") ? -64 : 0;
+            int upper = name.endsWith("floor") ? -59 : 8;
+            var rule = new BedrockRandomModel.GradientRule(name, lower, upper, false);
+            var samples = new ArrayList<CustomWorldgenSeedCracker.StrataSample>();
+            for (int y : new int[] {lower + 1, upper - 1}) {
+                int threshold = BedrockRandomModel.threshold24(rule, y);
+                boolean present = BedrockRandomModel.nextFloat24(seed, Algorithm.XOROSHIRO, name, 17, y, -29)
+                        < threshold;
+                samples.add(new CustomWorldgenSeedCracker.StrataSample(17, y, -29, present, false));
+            }
+            var outcome = CustomWorldgenSeedCracker.filterHigh16ByXoroshiroStrata(
+                    seed & ((1L << 48) - 1), name, lower, upper, samples);
+            check(outcome.matchingWorldSeeds64().contains(seed),
+                    "自定义岩层高位筛选必须保留原生随机模型真值 " + name);
+        }
     }
 
     private static void verifyGradientBoundaries() {

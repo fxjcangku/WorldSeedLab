@@ -235,8 +235,10 @@ public final class CustomWorldgenSeedCracker {
             long ws = (((long) h16) << 48) | low48;
             long unmixedLo = ws ^ SILVER_RATIO_64;
             long unmixedHi = unmixedLo + GOLDEN_RATIO_64;
-            long facLo = staffordMix13(unmixedLo) ^ md5[0];
-            long facHi = staffordMix13(unmixedHi) ^ md5[1];
+            long[] root = forkPositionalPair(staffordMix13(unmixedLo), staffordMix13(unmixedHi));
+            long[] factory = forkPositionalPair(root[0] ^ md5[0], root[1] ^ md5[1]);
+            long facLo = factory[0];
+            long facHi = factory[1];
 
             boolean ok = true;
             for (StrataSample s : samples) {
@@ -279,6 +281,19 @@ public final class CustomWorldgenSeedCracker {
         long raw64 = Long.rotateLeft(s0 + s1, 17) + s0;
         float nextFloat = (raw64 >>> 40) * (1.0f / (1 << 24));
         return nextFloat < prob;
+    }
+
+    private static long[] forkPositionalPair(long low, long high) {
+        if ((low | high) == 0L) {
+            low = GOLDEN_RATIO_64;
+            high = SILVER_RATIO_64;
+        }
+        long first = Long.rotateLeft(low + high, 17) + low;
+        long mixed = high ^ low;
+        long nextLow = Long.rotateLeft(low, 49) ^ mixed ^ (mixed << 21);
+        long nextHigh = Long.rotateLeft(mixed, 28);
+        long second = Long.rotateLeft(nextLow + nextHigh, 17) + nextLow;
+        return new long[] {first, second};
     }
 
     private static long staffordMix13(long z) {

@@ -29,7 +29,7 @@ public final class P44RecoveryPipelineSmokeTest {
 
     public static void main(String[] args) throws Exception {
         String version = System.getProperty("mcVersion", "26.2");
-        Path root = Files.createTempDirectory("wsl-p44-pipeline-");
+        Path root = Files.createTempDirectory("wsl-p44-pipeline-").toRealPath();
         try {
             Path empty = Files.createDirectory(root.resolve("empty"));
             AtomicInteger calls = new AtomicInteger();

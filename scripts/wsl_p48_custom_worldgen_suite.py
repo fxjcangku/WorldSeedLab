@@ -242,15 +242,28 @@ class XoroshiroPositionalGradientSolver:
             cls._MD5_CACHE[resource_id] = (lo, hi)
         return cls._MD5_CACHE[resource_id]
 
+    @staticmethod
+    def _fork_positional_pair(seed_lo: int, seed_hi: int) -> Tuple[int, int]:
+        lo, hi = seed_lo & MASK_64, seed_hi & MASK_64
+        if (lo | hi) == 0:
+            lo, hi = 0x9E3779B97F4A7C15, 0x6A09E667F3BCC909
+        first = (_rotl64((lo + hi) & MASK_64, 17) + lo) & MASK_64
+        mixed = hi ^ lo
+        next_lo = (_rotl64(lo, 49) ^ mixed ^ ((mixed << 21) & MASK_64)) & MASK_64
+        next_hi = _rotl64(mixed, 28)
+        second = (_rotl64((next_lo + next_hi) & MASK_64, 17) + next_lo) & MASK_64
+        return first, second
+
     @classmethod
     def world_to_gradient_factory_seed(cls, world_seed64: int, gradient_id: str) -> Tuple[int, int]:
         ws = world_seed64 & MASK_64
         unmixed_lo = ws ^ cls.SILVER_RATIO_64
         unmixed_hi = (unmixed_lo + cls.GOLDEN_RATIO_64) & MASK_64
-        base_lo = _stafford_mix13(unmixed_lo)
-        base_hi = _stafford_mix13(unmixed_hi)
+        root_lo, root_hi = cls._fork_positional_pair(
+            _stafford_mix13(unmixed_lo), _stafford_mix13(unmixed_hi),
+        )
         md5_lo, md5_hi = cls._md5_lo_hi(gradient_id)
-        return (base_lo ^ md5_lo) & MASK_64, (base_hi ^ md5_hi) & MASK_64
+        return cls._fork_positional_pair(root_lo ^ md5_lo, root_hi ^ md5_hi)
 
     @staticmethod
     def positional_next_float(factory_lo: int, factory_hi: int, x: int, y: int, z: int) -> float:

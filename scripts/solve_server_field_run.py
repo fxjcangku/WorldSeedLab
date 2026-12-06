@@ -10,9 +10,10 @@ Directly ingests `wsl-agent-trace-*.jsonl` exported by `/wsl 导出` (or `F9` ->
      - Paper / Purpur / Pufferfish / Gale / Folia / Leaves / Leaf / Arclight / Mohist
      - Velocity / BungeeCord (per-dimension worldHash12 isolation)
      - Leaf / Matter 1024-bit Blake2b `SecureSeed` automatic anomaly detection!
-  2. P54 Multi-Channel Strata Orthogonal Fusion (`bedrock_floor` + `deepslate` + `bedrock_roof`):
-     - Never overwrites channels; automatically quarantines Flat-Bedrock anti-cracker plugins
-       and locks the exact 64-bit Master Seed via cave-guarded `minecraft:deepslate` (`Y=1..7`).
+  2. P54 Multi-Channel Strata Candidate Filtering (`bedrock_floor` + `deepslate` + `bedrock_roof`):
+     - Keeps channels separate and quarantines flat channels under the declared sampling model.
+     - Reproduces both positional forks and rejects tied or low-confidence high16 candidates.
+     - Full64 results remain conditional model candidates until independently verified.
   3. Full `LINEAR` + `TRIANGULAR` + Unsalted End 10-Pillar Solver:
      - Routes End Cities, Ocean Monuments, and Woodland Mansions to 4-step `TRIANGULAR` LCG
        inversion, deduplicates accidental same-region double-pins, and cross-validates End pillars.
@@ -30,6 +31,7 @@ import itertools
 import json
 import struct
 import sys
+import tempfile
 import time
 import unittest
 import zipfile
@@ -459,7 +461,24 @@ def unmask_world_seed48_by_salt_delta(
             "status": "NO_KNOWN_PRESET_MATCH_USE_EFFECTIVE_KEY_RADAR",
         }
 
-    best_seed48, best_sets = max(seed_votes.items(), key=lambda kv: len(kv[1]))
+    best_count = max(len(supported) for supported in seed_votes.values())
+    best_candidates = sorted(
+        candidate for candidate, supported in seed_votes.items()
+        if len(supported) == best_count
+    )
+    if len(best_candidates) != 1:
+        return {
+            "resolved_world_seed48": None,
+            "resolved_world_seed48_hex": None,
+            "world_seed48_candidates": [f"0x{candidate:012x}" for candidate in best_candidates],
+            "candidate_count": len(best_candidates),
+            "agreeing_structure_sets": [],
+            "spigot_overridden_salts": {},
+            "status": "AMBIGUOUS_WORLD_SEED48_CANDIDATES",
+        }
+
+    best_seed48 = best_candidates[0]
+    best_sets = seed_votes[best_seed48]
     overridden: Dict[str, str] = {}
     for raw_tag, key_tuple in cracked_effective_keys.items():
         canon_id = ALIAS_TO_SET_ID.get(raw_tag.strip().lower(), raw_tag.strip())
@@ -540,6 +559,35 @@ def solve_field_trace_jsonl(jsonl_lines: Sequence[str], presets_dir: Optional[Pa
     cracked_keys_by_dim: Dict[str, Dict[str, Tuple[int, ...]]] = {}
     radar_forecasts: List[Dict[str, object]] = []
     core_anomalies: List[str] = []
+    joint_seed48_by_dim: Dict[str, int] = {}
+    joint_groups: Dict[str, Dict[str, Tuple[RandomSpreadSpec, List[Tuple[int, int]]]]] = {}
+    for (dim, canon), raw_coords in pins_by_dim_and_tag.items():
+        preset = by_id.get(canon)
+        if preset is None or preset.spread_type != "LINEAR":
+            continue
+        coords = deduplicate_structure_pins(raw_coords, preset.spacing)
+        if len(coords) < 7:
+            continue
+        spec = RandomSpreadSpec(canon, preset.spacing, preset.separation, preset.salt)
+        joint_groups.setdefault(dim, {})[canon] = (spec, coords)
+
+    for dim, groups in joint_groups.items():
+        if len(groups) < 2:
+            continue
+        specs = {canon: spec for canon, (spec, _) in groups.items()}
+        constraints: List[PlacementConstraint] = []
+        for canon, (spec, coords) in groups.items():
+            for index, (cx, cz) in enumerate(coords):
+                role = SplitRole.FIT if index < len(coords) - 3 else SplitRole.HOLDOUT
+                constraints.append(PlacementConstraint(
+                    canon, cx // spec.spacing, cz // spec.spacing,
+                    ((cx % spec.spacing, cz % spec.spacing),), role,
+                ))
+        joint = HenselCrtLow48Solver.solve_full48(
+            specs, constraints, max_results=2, timeout_sec=30.0,
+        )
+        if joint.completion.name == "EXACT_FULL48_COMPLETED" and len(joint.candidates) == 1:
+            joint_seed48_by_dim[dim] = joint.candidates[0].seed_low48
 
     for (dim, canon), raw_coords in pins_by_dim_and_tag.items():
         preset = by_id.get(canon)
@@ -554,26 +602,32 @@ def solve_field_trace_jsonl(jsonl_lines: Sequence[str], presets_dir: Optional[Pa
             continue
 
         coords = deduplicate_structure_pins(raw_coords, spacing)
-        if len(coords) >= 7:
+        if dim in joint_seed48_by_dim and preset is not None:
+            tied_keys = ((joint_seed48_by_dim[dim] + preset.salt) & LCG_MASK,)
+            outs: List[int] = []
+        elif len(coords) >= 7:
             tied_keys, outs = solve_group_fault_tolerant_fast(
                 canon, spacing, sep, stype, coords, max_outliers=min(2, max(0, len(coords) - 8))
             )
-            if tied_keys:
-                cracked_keys_by_dim.setdefault(dim, {})[canon] = tied_keys
-                if stype == "LINEAR":
-                    fc = forecast_active_twin_radar(tied_keys, spacing, sep, 12, -12)
-                    radar_forecasts.append({
-                        "dimension": dim,
-                        "structure": canon,
-                        "inlier_count": len(coords) - len(outs),
-                        "isolated_fake_indices": outs,
-                        "target_region": [12, -12],
-                        "pinpoint_blocks": [
-                            {"block_x": cx * 16 + 8, "block_z": cz * 16 + 8, "prob": prob}
-                            for cx, cz, prob in fc.pinpoint_chunks[:2]
-                        ],
-                    })
-            elif len(coords) >= 9:
+        else:
+            tied_keys, outs = (), []
+
+        if tied_keys:
+            cracked_keys_by_dim.setdefault(dim, {})[canon] = tied_keys
+            if stype == "LINEAR":
+                fc = forecast_active_twin_radar(tied_keys, spacing, sep, 12, -12)
+                radar_forecasts.append({
+                    "dimension": dim,
+                    "structure": canon,
+                    "inlier_count": len(coords) - len(outs),
+                    "isolated_fake_indices": outs,
+                    "target_region": [12, -12],
+                    "pinpoint_blocks": [
+                        {"block_x": cx * 16 + 8, "block_z": cz * 16 + 8, "prob": prob}
+                        for cx, cz, prob in fc.pinpoint_chunks[:2]
+                    ],
+                })
+        elif len(coords) >= 9:
                 core_anomalies.append(
                     f"{dim}/{canon}: {len(coords)} 个有效格点无 48 位 LCG 解 请检查是否站偏了 >1 个区块中心 "
                     f"或该服开启了 Leaf/Matter 1024-bit Blake2b SecureSeed 补丁 "
@@ -583,6 +637,10 @@ def solve_field_trace_jsonl(jsonl_lines: Sequence[str], presets_dir: Optional[Pa
     for dim, eff_map in cracked_keys_by_dim.items():
         pillars_for_unmask = end_pillars if dim in ("minecraft:the_end", "minecraft:overworld") else None
         unmask = unmask_world_seed48_by_salt_delta(eff_map, catalog, pillars_for_unmask)
+        if unmask.get("status") == "AMBIGUOUS_WORLD_SEED48_CANDIDATES":
+            core_anomalies.append(
+                f"{dim}: 低48位仍有 {unmask['candidate_count']} 个并列候选 必须增加独立结构或高位证据"
+            )
         dim_res: Dict[str, object] = {"salt_unmask": unmask}
         ws48 = unmask.get("resolved_world_seed48")
 
@@ -590,28 +648,41 @@ def solve_field_trace_jsonl(jsonl_lines: Sequence[str], presets_dir: Optional[Pa
             s_pts = strata_by_dim[dim]
             if len(s_pts) >= 48:
                 mg_out = crack_high16_multi_gradient_orthogonal(ws48, s_pts, corruption_rate=0.04)
-                signed_64 = mg_out.best_world_seed64 - (1 << 64) if (mg_out.best_world_seed64 & (1 << 63)) else mg_out.best_world_seed64
-                dim_res["full_64bit_world_seed"] = {
-                    "hex": f"0x{mg_out.best_world_seed64:016x}",
-                    "decimal_signed": signed_64,
-                    "calibrated_posterior": mg_out.calibrated_posterior,
-                    "flat_bedrock_plugin_bypassed": mg_out.bedrock_flat_plugin_detected,
-                    "active_strata_channels": list(mg_out.active_channels_used),
-                    "margin_nats": mg_out.margin_nats,
-                }
-                if dim == "minecraft:overworld":
-                    spawners = find_multi_spawner_afk_hotspots(
-                        mg_out.best_world_seed64, 0, 0, chunk_radius=20, max_activation_radius=15.5
-                    )
-                    dim_res["offline_multi_spawner_afk_hotspots"] = [
-                        {
-                            "spawner_count": h.cluster_size,
-                            "afk_spot": [h.afk_x, h.afk_y, h.afk_z],
-                            "max_radius_m": h.max_radius_to_spawner,
-                            "spawners": [list(p) for p in h.spawner_positions],
-                        }
-                        for h in spawners[:5]
-                    ]
+                if not mg_out.confident_unique:
+                    core_anomalies.append(f"{dim}: 高16位候选不唯一或未达到独立置信门槛")
+                    dim_res["full_64bit_world_seed"] = {
+                        "status": "UNRESOLVED_HIGH16",
+                        "hex": None,
+                        "decimal_signed": None,
+                        "calibrated_posterior": mg_out.calibrated_posterior,
+                        "flat_bedrock_plugin_bypassed": mg_out.bedrock_flat_plugin_detected,
+                        "active_strata_channels": list(mg_out.active_channels_used),
+                        "margin_nats": mg_out.margin_nats,
+                    }
+                else:
+                    signed_64 = mg_out.best_world_seed64 - (1 << 64) if (mg_out.best_world_seed64 & (1 << 63)) else mg_out.best_world_seed64
+                    dim_res["full_64bit_world_seed"] = {
+                        "status": "CONDITIONAL_MODEL_CANDIDATE",
+                        "hex": f"0x{mg_out.best_world_seed64:016x}",
+                        "decimal_signed": signed_64,
+                        "calibrated_posterior": mg_out.calibrated_posterior,
+                        "flat_bedrock_plugin_bypassed": mg_out.bedrock_flat_plugin_detected,
+                        "active_strata_channels": list(mg_out.active_channels_used),
+                        "margin_nats": mg_out.margin_nats,
+                    }
+                    if dim == "minecraft:overworld":
+                        spawners = find_multi_spawner_afk_hotspots(
+                            mg_out.best_world_seed64, 0, 0, chunk_radius=20, max_activation_radius=15.5
+                        )
+                        dim_res["offline_multi_spawner_afk_hotspots"] = [
+                            {
+                                "spawner_count": h.cluster_size,
+                                "afk_spot": [h.afk_x, h.afk_y, h.afk_z],
+                                "max_radius_m": h.max_radius_to_spawner,
+                                "spawners": [list(p) for p in h.spawner_positions],
+                            }
+                            for h in spawners[:5]
+                        ]
         dimension_verdicts[dim] = dim_res
 
     return {
@@ -732,7 +803,7 @@ class TestP54AllCoreFieldRunSolver(unittest.TestCase):
 
         ow = report["dimension_seed_results"]["minecraft:overworld"]
         print(
-            f"[P54 All-Core Solver E2E] Brand={report['server_brand']} | Cracked={ow['full_64bit_world_seed']['hex']} "
+            f"[P54 All-Core Solver E2E] Brand={report['server_brand']} | ConditionalCandidate={ow['full_64bit_world_seed']['hex']} "
             f"(FlatBedrockBypassed={ow['full_64bit_world_seed']['flat_bedrock_plugin_bypassed']}, "
             f"Channels={ow['full_64bit_world_seed']['active_strata_channels']}, "
             f"Posterior={ow['full_64bit_world_seed']['calibrated_posterior']}) | "
@@ -746,6 +817,72 @@ class TestP54AllCoreFieldRunSolver(unittest.TestCase):
         self.assertGreater(ow["full_64bit_world_seed"]["calibrated_posterior"], 0.995)
         self.assertIn("99999999", ow["salt_unmask"]["spigot_overridden_salts"]["minecraft:villages"])
         self.assertGreaterEqual(len(ow["offline_multi_spawner_afk_hotspots"]), 1)
+
+    def test_ambiguous_low48_never_selects_arbitrary_full64(self) -> None:
+        from unittest.mock import patch
+
+        lines = [
+            json.dumps({
+                "schema": "WSL_AGENT_TRACE_V1", "seq": seq, "kind": "FIELD_STRUCTURE_PIN",
+                "dim": "minecraft:overworld", "subject": "沙漠神殿",
+                "metrics": {"chunk_x": str(seq * 32), "chunk_z": "0"}
+            })
+            for seq in range(7)
+        ]
+        lines.append(json.dumps({
+            "schema": "WSL_AGENT_TRACE_V1", "seq": 7, "kind": "STRATA_BATCH",
+            "dim": "minecraft:overworld", "subject": "minecraft:deepslate",
+            "metrics": {"full_y": "0", "zero_y": "8", "pts": ";".join(
+                f"{i * 11},1,{i * 17},0" for i in range(48)
+            )}
+        }))
+        with patch(
+            f"{__name__}.solve_group_fault_tolerant_fast",
+            return_value=((0x123456789ABC, 0x223456789ABC), []),
+        ), patch(f"{__name__}.crack_high16_multi_gradient_orthogonal") as high16:
+            report = solve_field_trace_jsonl(lines)
+        ow = report["dimension_seed_results"]["minecraft:overworld"]
+        self.assertEqual(ow["salt_unmask"]["status"], "AMBIGUOUS_WORLD_SEED48_CANDIDATES")
+        self.assertEqual(ow["salt_unmask"]["candidate_count"], 2)
+        self.assertIsNone(ow["salt_unmask"]["resolved_world_seed48"])
+        self.assertNotIn("full_64bit_world_seed", ow)
+        high16.assert_not_called()
+
+    def test_joint_structure_fit_and_holdout_rejects_independent_caps(self) -> None:
+        true_seed48 = 0x9A73C41E5B2D
+        specs = (
+            RandomSpreadSpec("minecraft:desert_pyramids", 28, 8, 81234567),
+            RandomSpreadSpec("minecraft:swamp_huts", 32, 8, 14357620),
+        )
+        lines = []
+        seq = 0
+        regions = {
+            "minecraft:desert_pyramids": [(-7, -10), (26, -27), (46, 15), (-19, 24),
+                                            (-42, -41), (68, -14), (-68, 10), (114, 105),
+                                            (-120, -116), (236, -6)],
+            "minecraft:swamp_huts": [(-4, -10), (23, -13), (41, 21), (-23, 25),
+                                      (-41, -37), (54, -14), (-68, 15)],
+        }
+        for spec in specs:
+            for rx, rz in regions[spec.structure_id]:
+                cx, cz = potential_chunk(true_seed48, rx, rz, spec)
+                lines.append(json.dumps({
+                    "schema": "WSL_AGENT_TRACE_V1", "seq": seq, "kind": "FIELD_STRUCTURE_PIN",
+                    "dim": "minecraft:overworld", "subject": spec.structure_id,
+                    "metrics": {"chunk_x": str(cx), "chunk_z": str(cz)}
+                }))
+                seq += 1
+        with tempfile.TemporaryDirectory() as temp:
+            with zipfile.ZipFile(Path(temp) / "controlled.zip", "w") as pack:
+                pack.writestr("data/minecraft/worldgen/structure_set/desert_pyramids.json", json.dumps({
+                    "placement": {"type": "minecraft:random_spread", "spacing": 28,
+                                  "separation": 8, "salt": 81234567, "spread_type": "linear"}
+                }))
+            report = solve_field_trace_jsonl(lines, Path(temp))
+        unmask = report["dimension_seed_results"]["minecraft:overworld"]["salt_unmask"]
+        self.assertEqual(unmask["resolved_world_seed48"], true_seed48)
+        self.assertEqual(unmask["status"], "CROSS_VALIDATED_EXACT")
+        self.assertEqual(len(unmask["agreeing_structure_sets"]), 2)
 
     def test_custom_structure_grid_inference_uses_spread_type(self) -> None:
         true_seed48 = 0x5EED2602C0DE
