@@ -105,12 +105,12 @@ RandomSpread 前向模型
     <th align="left">验证范围</th>
     <th align="left">当前状态</th>
   </tr>
-  <tr><td>26.2 / 26.3 Mod JAR</td><td><b>已分别编译产出</b></td></tr>
+  <tr><td>26.2 / 26.3 Mod JAR</td><td><b>已分别编译产出并通过 CI 验证</b></td></tr>
   <tr><td>P51 / P53 / P54 Python 离线回归</td><td><b>已通过</b></td></tr>
   <tr><td>F9 中文面板与真实单人世界采集</td><td>已实际运行并导出证据</td></tr>
   <tr><td>自定义三维测试数据包</td><td>已修正格式并由 26.2 客户端实际启用</td></tr>
-  <tr><td>P51 Java 容错求解测试</td><td><b>仍有失败 待修复</b></td></tr>
-  <tr><td>P28 三角分布 Z3 集成测试</td><td><b>仍有失败 待修复</b></td></tr>
+  <tr><td>P51 Java 容错求解测试</td><td><b>已通过</b></td></tr>
+  <tr><td>P28 三角分布 Z3 集成测试</td><td><b>已通过</b></td></tr>
   <tr><td>未知服务器完整 64 位 Seed</td><td><b>未证明 仍在研究</b></td></tr>
   <tr><td>双刷怪笼真实世界对账</td><td>尚未完成有效候选验证</td></tr>
 </table>
@@ -145,7 +145,7 @@ python3 scripts/wsl_p53_deepslate_triangular_spawner_suite.py
 python3 scripts/solve_server_field_run.py
 ```
 
-部分 Python 脚本需要 NumPy。Python 离线回归与 Java JUnit 测试是不同验证层，不能用一组通过结果覆盖另一组失败。
+单元测试已内置标准库回退，部分独立大数据基准脚本可选使用 NumPy 加速。Python 离线回归与 Java JUnit 测试是不同验证层，不能用一组通过结果覆盖另一组失败。
 
 ### 单人测试数据包
 
