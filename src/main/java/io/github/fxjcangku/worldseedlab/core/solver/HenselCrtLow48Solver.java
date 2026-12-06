@@ -12,8 +12,8 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 /**
- * P46 Self-Developed 2-adic Hensel Bit-Lifting and Chinese Remainder Theorem
- * Anchor-Region Affine Inverse Stride Low-48 Seed Solver
+ * P46 Self Developed 2 adic Hensel Bit Lifting and Chinese Remainder Theorem
+ * Anchor Region Affine Inverse Stride Low 48 Seed Solver
  */
 public final class HenselCrtLow48Solver {
 
@@ -262,7 +262,7 @@ public final class HenselCrtLow48Solver {
         Objects.requireNonNull(specs, "specs");
         Objects.requireNonNull(observations, "observations");
         Objects.requireNonNull(cancelled, "cancelled");
-        if (maxResults < 1 || maxResults > 4096) {
+        if (maxResults < 1 || maxResults > 65536) {
             throw new IllegalArgumentException("maxResults out of bounds");
         }
         long startNanos = System.nanoTime();

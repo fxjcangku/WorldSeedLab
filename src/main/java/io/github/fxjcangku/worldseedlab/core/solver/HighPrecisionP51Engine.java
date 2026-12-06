@@ -20,7 +20,7 @@ import java.util.Set;
 import java.util.function.LongFunction;
 
 /**
- * P51 High-Precision and Fault-Tolerant Seed Recovery Engine for Minecraft 26.2 and 26.3
+ * P51 High Precision and Fault Tolerant Seed Recovery Engine for Minecraft 26.2 and 26.3
  */
 public final class HighPrecisionP51Engine {
 
@@ -306,7 +306,7 @@ public final class HighPrecisionP51Engine {
                     sub.add(reps.get(idx));
                 }
                 HenselCrtLow48Solver.SolveReport rep = HenselCrtLow48Solver.solveFull48(
-                        specMap, sub, 64, 25_000L, () -> false
+                        specMap, sub, 16384, 25_000L, () -> false
                 );
                 for (HenselCrtLow48Solver.VerifiedCandidate vc : rep.candidates()) {
                     candidatePool.add(vc.seedLow48());
@@ -317,7 +317,9 @@ public final class HighPrecisionP51Engine {
                     int m = countExactMatches(cand, spec, observedChunks);
                     if (m > bestMatchesNow) bestMatchesNow = m;
                 }
-                if (bestMatchesNow >= n - maxOutliers && !candidatePool.isEmpty()) {
+                if (bestMatchesNow >= n - maxOutliers
+                        && !candidatePool.isEmpty()
+                        && rep.completion() != HenselCrtLow48Solver.Completion.RESULT_CAP_REACHED) {
                     break;
                 }
             }
