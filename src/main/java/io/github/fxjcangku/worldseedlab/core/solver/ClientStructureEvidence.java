@@ -19,12 +19,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
- * 只读导入普通客户端完整轮廓，并构造独立 FIT/HOLDOUT 结构约束。
- *
- * <p>此层不启动求解、不读取系统属性、不输出原始作用域。26.1.2/26.2的
- * 零偏移校准来自 P3.5 受控游戏 FULL+StructureStart（Actions 38563599534）；
- * 26.3使用独立P4.5引用，必须另由对应版本真实客户端及FULL+StructureStart验收。
- * 应用于未知服务器仍为模型假设，不认证天然来源、Salt 或生成历史。
+ * 只读导入普通客户端完整轮廓 并构造独立 FIT 与 HOLDOUT 结构约束
  */
 public final class ClientStructureEvidence {
     private ClientStructureEvidence() {}
@@ -34,7 +29,6 @@ public final class ClientStructureEvidence {
     private static final int MAX_ARCHIVES = 64;
     private static final int MAX_ARCHIVE_BYTES = 320_000;
 
-    /** 新版几何不得冒用旧版实验身份；原两版ID保持稳定以保留已有续算身份。 */
     public static String calibrationId(String version) {
         if (!BootstrapCheck.supportsMinecraftVersion(version)) {
             throw new IllegalArgumentException("不支持该版本的结构校准");
@@ -71,7 +65,7 @@ public final class ClientStructureEvidence {
                         || site.chunkX() != Math.floorDiv(site.outline().minX(), 16)
                         || site.chunkZ() != Math.floorDiv(site.outline().minZ(), 16)
                         || !unique.add(site.chunkX() + ":" + site.chunkZ())) {
-                    throw new IllegalArgumentException("客户端轮廓范围、作用域或独立性未通过复核");
+                    throw new IllegalArgumentException("客户端轮廓范围或作用域未通过复核");
                 }
             }
         }
@@ -88,14 +82,10 @@ public final class ClientStructureEvidence {
                 || name.startsWith("client-footprint-"));
     }
 
-    /**
-     * 完全只读，ZIP逐条安全限额解压于临时文件，不提取原始用户目录。
-     * 相同HMAC/维度/版本是硬门槛；不可信/不完整轮廓拒绝入求解。
-     */
     public static Observation inspect(Path input, String expectedVersion) throws IOException {
         Objects.requireNonNull(input);
         if (!BootstrapCheck.supportsMinecraftVersion(expectedVersion)) {
-            throw new IllegalArgumentException("必须指定Minecraft 26.1.2、26.2或26.3匹配版本");
+            throw new IllegalArgumentException("必须指定 Minecraft 26.2 或 26.3 匹配版本");
         }
         List<ClientVisibleDesertPyramidRaster> records = new ArrayList<>();
         int seen = 0;
@@ -108,7 +98,7 @@ public final class ClientStructureEvidence {
                         .filter(path -> archiveName(path.getFileName().toString()))
                         .sorted().limit(MAX_ARCHIVES + 1L).toList();
                 if (paths.size() > MAX_ARCHIVES) {
-                    throw new IOException("自动取证轮廓超过64份安全上限");
+                    throw new IOException("自动取证轮廓超过 64 份安全上限");
                 }
                 for (Path path : paths) {
                     if (Files.isSymbolicLink(path) || Files.size(path) > MAX_ARCHIVE_BYTES) {
@@ -121,23 +111,23 @@ public final class ClientStructureEvidence {
         } else if (Files.isRegularFile(input) && !Files.isSymbolicLink(input)) {
             try (ZipFile zipped = new ZipFile(input.toFile())) {
                 if (zipped.size() > MAX_INPUT_ENTRIES) {
-                    throw new IOException("ZIP成员数超过取证安全上限");
+                    throw new IOException("ZIP 成员数超过取证安全上限");
                 }
                 var entries = zipped.stream().filter(e -> !e.isDirectory())
                         .filter(e -> archiveName(e.getName()))
                         .sorted(Comparator.comparing(ZipEntry::getName))
                         .limit(MAX_ARCHIVES + 1L).toList();
                 if (entries.size() > MAX_ARCHIVES) {
-                    throw new IOException("ZIP内完整轮廓超过64份上限，需按世界分组");
+                    throw new IOException("ZIP 内完整轮廓超过 64 份上限 需按世界分组");
                 }
                 Set<String> entryNames = new HashSet<>();
                 for (var entry : entries) {
                     if (!entryNames.add(entry.getName())) {
-                        throw new IOException("ZIP包含重名轮廓成员，拒绝不明确的证据来源");
+                        throw new IOException("ZIP 包含重名轮廓成员 拒绝不明确的证据来源");
                     }
                     if (entry.getName().startsWith("/") || entry.getName().contains("../")
                             || entry.getSize() > MAX_ARCHIVE_BYTES) {
-                        throw new IOException("ZIP轮廓路径或数据长度不安全");
+                        throw new IOException("ZIP 轮廓路径或数据长度不安全");
                     }
                     Path tmp = Files.createTempFile("wsl-p39-client-raster-", ".properties");
                     try {
@@ -157,7 +147,7 @@ public final class ClientStructureEvidence {
                 }
             }
         } else {
-            throw new IOException("请选择存在的客户端observations.zip或世界取证目录");
+            throw new IOException("请选择存在的客户端 observations.zip 或世界取证目录");
         }
 
         String world = null, dimension = null;
@@ -166,21 +156,20 @@ public final class ClientStructureEvidence {
         for (var raster : records) {
             var scope = raster.scope();
             if (!expectedVersion.equals(scope.gameVersion())) {
-                throw new IOException("客户端轮廓与当前Minecraft映射版本不一致，拒绝混合");
+                throw new IOException("客户端轮廓与当前 Minecraft 映射版本不一致 拒绝混合");
             }
             if (world == null) { world = scope.worldFingerprint(); dimension = scope.dimension(); }
             if (!world.equals(scope.worldFingerprint()) || !dimension.equals(scope.dimension())) {
-                throw new IOException("世界HMAC或维度不一致，拒绝跨世界混合结构求解");
+                throw new IOException("世界 HMAC 或维度不一致 拒绝跨世界混合结构求解");
             }
             var audit = raster.audit();
             if (!audit.completeVisiblePerimeter() || audit.matchedFootprints() != 1) {
-                throw new IOException("存在不完整/歧义的客户端神殿轮廓，拒绝当作结构起点");
+                throw new IOException("存在不完整或歧义的客户端神殿轮廓 拒绝当作结构起点");
             }
             var outline = raster.discoveredFootprint();
             if (Math.floorMod(outline.minX(), 16) != 0
                     || Math.floorMod(outline.minZ(), 16) != 0) {
-                // 真实受控样本零偏移；未知生成器如果偏离，此模型不能强行取整。
-                throw new IOException("完整轮廓与受控零偏移模板不一致，请校准新的生成器");
+                throw new IOException("完整轮廓与受控零偏移模板不一致 请校准新的生成器");
             }
             int cx = Math.floorDiv(outline.minX(), 16);
             int cz = Math.floorDiv(outline.minZ(), 16);
@@ -196,21 +185,16 @@ public final class ClientStructureEvidence {
         return Math.floorDiv(cx, spacing) + ":" + Math.floorDiv(cz, spacing);
     }
 
-    /**
-     * 只允许独立RandomSpread region进入FIT/HOLDOUT。来自 P35真MC受控
-     * 轮廓的零偏移模板作为待验证的自然生成假设，而非目标服真值证书。
-     */
     public static SolverResearchInput constraints(Observation observed, int salt) {
         return constraints(observed, salt, 0, CandidateSeedSearch.TOTAL_48);
     }
 
-    /** 受控CI可检查公开已知有限窗口；实际研究默认全2^48位域。 */
     public static SolverResearchInput constraints(Observation observed, int salt,
                                                    long startInclusive, long endExclusive) {
         Objects.requireNonNull(observed);
         if (observed.sites().isEmpty() || observed.worldFingerprint() == null
                 || !"minecraft:overworld".equals(observed.dimension())) {
-            throw new IllegalArgumentException("缺少主世界已验证完整轮廓，无法提出低48约束");
+            throw new IllegalArgumentException("缺少主世界已验证完整轮廓 无法提出低 48 约束");
         }
         var model = new RandomSpreadSpec(SET_ID, 32, 8,
                 RandomSpreadSpec.Distribution.LINEAR, salt);
@@ -225,8 +209,8 @@ public final class ClientStructureEvidence {
             if (regions.add(key)) independent.add(site);
         }
         if (independent.size() < 3) {
-            throw new IllegalArgumentException("需要至少三个独立RandomSpread区域的完整沙漠神殿；"
-                    + "当前只有" + independent.size() + "个；未运行假种子求解");
+            throw new IllegalArgumentException("需要至少三个独立 RandomSpread 区域的完整沙漠神殿 当前只有 "
+                    + independent.size() + " 个 未运行假种子求解");
         }
         List<StartPlacementConstraint> constraints = new ArrayList<>();
         for (int i = 0; i < independent.size() && i < 32; i++) {
@@ -250,5 +234,4 @@ public final class ClientStructureEvidence {
         SymbolicRandomSpread.validateEvidence(input);
         return input;
     }
-
 }

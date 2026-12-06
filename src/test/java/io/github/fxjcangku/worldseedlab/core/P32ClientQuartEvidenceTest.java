@@ -5,12 +5,12 @@ import io.github.fxjcangku.worldseedlab.core.solver.Full64BiomeCandidateSearch;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** P3.2 仅验证普通客户端手动 quart 证据的数据、隐私作用域和失败保护。 */
+/** P3.2 仅验证普通客户端手动 quart 证据的数据 隐私作用域和失败保护 */
 public final class P32ClientQuartEvidenceTest {
     private P32ClientQuartEvidenceTest() {}
 
     public static void main(String[] args) throws Exception {
-        for (String version : new String[] {"26.1.2", "26.2", "26.3"}) {
+        for (String version : new String[] {"26.2", "26.3"}) {
             var session = new ClientQuartEvidenceArchive.Session(
                     "a".repeat(64), version, "minecraft:overworld");
             expectFail(session::snapshot, "样本不足不能导出");
@@ -21,7 +21,7 @@ public final class P32ClientQuartEvidenceTest {
             session.addObservedBlock(0, 72, 0, "minecraft:forest");
             session.addObservedBlock(2048, 72, -4096, "minecraft:badlands");
             session.addObservedBlock(4096, 72, 2048, "minecraft:sparse_jungle");
-            check(session.ready(), "必须明确有三FIT+两HOLDOUT");
+            check(session.ready(), "必须明确有三 FIT 与两 HOLDOUT");
             var captured = session.snapshot();
             check(captured.scope().generatorProfile().equals(
                             ClientQuartEvidenceArchive.UNVERIFIED_PROFILE),
@@ -30,24 +30,25 @@ public final class P32ClientQuartEvidenceTest {
                     "quart 坐标在负半轴应按照数学 floorDiv");
             check(captured.samples().get(3).split()
                             == Full64BiomeCandidateSearch.Split.HOLDOUT,
-                    "第4条之后的样本只能作独立留出");
+                    "第 4 条之后的样本只能作独立留出");
             String encoded = ClientQuartEvidenceArchive.encode(captured);
             var reconstructed = ClientQuartEvidenceArchive.decode(encoded);
-            check(reconstructed.equals(captured), "证据落盘/恢复必须保持无损");
-            for (String other : new String[] {"26.1.2", "26.2", "26.3"}) {
+            check(reconstructed.equals(captured), "证据落盘与恢复必须保持无损");
+            for (String other : new String[] {"26.2", "26.3"}) {
                 if (version.equals(other)) continue;
                 expectFail(() -> ClientQuartEvidenceArchive.decodeForScope(encoded.replace(
                         "gameVersion=" + version, "gameVersion=" + other), captured.scope()),
                         "已支持的另一版本也不能混入当前证据作用域");
             }
             expectFail(() -> ClientQuartEvidenceArchive.decode(encoded.replace(
+                    "gameVersion=" + version, "gameVersion=26.1.2")), "已停用版本必须拒绝");
+            expectFail(() -> ClientQuartEvidenceArchive.decode(encoded.replace(
                     "gameVersion=" + version, "gameVersion=26.4")), "未支持版本必须拒绝");
-            // P3.9: 全自动P1已完成FULL区块来源必须独立于旧P3.2手动档案。
             String automaticallySampled = encoded.replace(
                     "sampling=MANUAL_ALREADY_LOADED_FULL",
                     "sampling=AUTOMATIC_FULL_CHUNK_OBSERVATION");
             check(ClientQuartEvidenceArchive.decode(automaticallySampled).equals(captured),
-                    "来自已完成FULL区块的自动P1真实观测应保持客户端来源和FIT/HOLDOUT");
+                    "来自已完成 FULL 区块的自动 P1 真实观测应保持客户端来源和 FIT 与 HOLDOUT");
             expectFail(() -> ClientQuartEvidenceArchive.decode(encoded.replace(
                     "sampling=MANUAL_ALREADY_LOADED_FULL", "sampling=REGISTRY_ONLY")),
                     "只有真实手动或自动已完成区块采样可用于群系候选");
@@ -85,19 +86,19 @@ public final class P32ClientQuartEvidenceTest {
                         "quart_x,quart_y,quart_z,biome_id,split\n"
                                 + "-1024,18,512,minecraft:desert,FIT\n");
                 expectFail(() -> ClientQuartEvidenceArchive.decode(rows),
-                        "恶意重复quart点必须拒绝");
+                        "恶意重复 quart 点必须拒绝");
                 String fake = encoded.replace(
                         "-512,18,1024,minecraft:plains,FIT",
                         "-512,18,1024,minecraft:plains,HOLDOUT");
                 expectFail(() -> ClientQuartEvidenceArchive.decode(fake),
-                        "不可把训练/留出角色互换伪造独立验证");
+                        "不可把训练与留出角色互换伪造独立验证");
                 Path symbolic = folder.resolve("symlink.csv");
                 Files.createSymbolicLink(symbolic, file);
                 try {
                     ClientQuartEvidenceArchive.read(symbolic);
                     throw new AssertionError("软链接输入必须拒绝");
                 } catch (java.io.IOException expected) {
-                    // 显式拒绝未经允许的文件代理访问。
+                    // 显式拒绝未经允许的文件代理访问
                 }
             } finally {
                 try (var files = Files.walk(folder)) {
@@ -112,8 +113,7 @@ public final class P32ClientQuartEvidenceTest {
             session.clear();
             check(session.size() == 0, "显式清理应不保留旧会话数据");
         }
-        System.out.println("WorldSeedLab P3.2 client quart archive/manual FIT-HOLDOUT, "
-                + "world-scope isolation and fail-closed negatives passed");
+        System.out.println("WorldSeedLab P3.2 client quart archive world-scope isolation passed");
     }
 
     private static void check(boolean actual, String description) {

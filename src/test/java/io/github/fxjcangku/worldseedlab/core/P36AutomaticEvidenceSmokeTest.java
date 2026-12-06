@@ -3,13 +3,12 @@ package io.github.fxjcangku.worldseedlab.core;
 import io.github.fxjcangku.worldseedlab.core.geometry.AutoDesertFootprintPlan;
 import io.github.fxjcangku.worldseedlab.core.geometry.ClientVisibleDesertPyramidRaster;
 import io.github.fxjcangku.worldseedlab.core.geometry.StructureFootprintInverter;
+import io.github.fxjcangku.worldseedlab.core.probe.BoundedChunkHistory;
 import java.nio.file.Files;
 import java.util.List;
-import io.github.fxjcangku.worldseedlab.core.probe.BoundedChunkHistory;
 
 /**
- * P3.6 纯Java自动粗ROI和既有P3.5真实可见轮廓接口的正反例。
- * 该测试不是“客户端自动发现已完成”的声明；真实runClient必须独立验收。
+ * P3.6 纯 Java 自动粗 ROI 和既有 P3.5 真实可见轮廓接口的正反例
  */
 public final class P36AutomaticEvidenceSmokeTest {
     private static final String FINGERPRINT = "c".repeat(64);
@@ -17,52 +16,50 @@ public final class P36AutomaticEvidenceSmokeTest {
     private P36AutomaticEvidenceSmokeTest() {}
 
     public static void main(String[] args) throws Exception {
-        // 真正长期跑图必须能继续扫描4096个以上的不同区块，且缓存不会膨胀。
         expectFailure(() -> new BoundedChunkHistory(0), "禁止无容量扫描历史");
         BoundedChunkHistory recent = new BoundedChunkHistory(4096);
         for (long chunk = 0; chunk < 4096; chunk++) {
             check(recent.remember(chunk), "首次完成的区块必须记账");
         }
         check(recent.retained() == 4096 && recent.evictions() == 0,
-                "首次4096个扫描区块不得提前淘汰或停机");
+                "首次 4096 个扫描区块不得提前淘汰或停机");
         check(!recent.remember(4095L), "近期同一区块不得重复完成");
         check(recent.remember(4096L) && recent.retained() == 4096
                         && recent.evictions() == 1
                         && !recent.contains(0L) && recent.contains(4096L),
-                "超过上限时应滚动淘汰最旧区块，不能停止整轮P3.6");
+                "超过上限时应滚动淘汰最旧区块 不能停止整轮 P3.6");
         for (long chunk = 4097; chunk < 100_000; chunk++) {
             check(recent.remember(chunk), "长时间跑图新发现区块应继续记录");
         }
         check(recent.retained() == 4096 && recent.evictions() == 100_000L-4096L
                         && !recent.contains(1L) && recent.contains(99_999L),
-                "十万区块滚动缓存必须严格有界，历史淘汰准确");
+                "十万区块滚动缓存必须严格有界 历史淘汰准确");
         recent.clear();
         check(recent.retained() == 0 && recent.evictions() == 0
                         && recent.remember(-1L) && recent.remember(0L),
-                "新世界必须清空历史；负数和零区块键不能发生碰撞");
+                "新世界必须清空历史 负数和零区块键不能发生碰撞");
 
-        for (String version : List.of("26.1.2", "26.2", "26.3")) {
-            // 先前以玩家Y决定材料探测带，在鞘翅高空会错过地表蓝陶瓦。
+        for (String version : List.of("26.2", "26.3")) {
             var surfaceBand = AutoDesertFootprintPlan.aroundObservedSurface(79, -64, 320);
             check(surfaceBand.equals(new AutoDesertFootprintPlan.ScanBand(55, 86))
                             && surfaceBand.includes(63),
-                    "真实地表下方的蓝陶瓦必须纳入32格扫描带");
+                    "真实地表下方的蓝陶瓦必须纳入 32 格扫描带");
             check(AutoDesertFootprintPlan.aroundObservedSurface(79,-64,320)
                             .equals(surfaceBand),
-                    "同一区块地表高度相同，搜索带不应依赖玩家高度");
+                    "同一区块地表高度相同 搜索带不应依赖玩家高度");
             check(AutoDesertFootprintPlan.aroundObservedSurface(315,-64,320)
                             .equals(new AutoDesertFootprintPlan.ScanBand(288,319)),
-                    "建造高度顶端必须裁剪出完整合法32格带");
+                    "建造高度顶端必须裁剪出完整合法 32 格带");
             check(AutoDesertFootprintPlan.aroundObservedSurface(-80,-64,320)
                             .equals(new AutoDesertFootprintPlan.ScanBand(-64,-33)),
                     "建造高度底端必须安全裁剪");
             expectFailure(() -> AutoDesertFootprintPlan.aroundObservedSurface(20,0,31),
-                    "维度不足32格必须保守拒绝");
+                    "维度不足 32 格必须保守拒绝");
             var anchor = new AutoDesertFootprintPlan.BlueTerracottaAnchor(-14182,63,-14054);
             var survey = AutoDesertFootprintPlan.fromObservedBlue(anchor,-64,320);
             check(survey.roughBounds().equals(
                     new StructureFootprintInverter.BlockBounds(-14196,-14068,-14168,-14040)),
-                    "蓝色陶瓦候选仅构成P3.5兼容的29x29粗ROI，不是游戏的StructureStart");
+                    "蓝色陶瓦候选仅构成 P3.5 兼容的 29x29 粗 ROI 不是游戏的 StructureStart");
             check(survey.minY()==63 && survey.maxY()==94,
                     "高度范围必须从客户端真实蓝色陶瓦确定");
             var actual = new StructureFootprintInverter.BlockBounds(
@@ -76,7 +73,7 @@ public final class P36AutomaticEvidenceSmokeTest {
             check(raster.audit().completeVisiblePerimeter()
                             && raster.audit().matchedFootprints()==1
                             && raster.discoveredFootprint().equals(actual),
-                    "自动粗ROI必须使用全部实际格子找到唯一紧致建筑外缘");
+                    "自动粗 ROI 必须使用全部实际格子找到唯一紧致建筑外缘");
             var calibration = StructureFootprintInverter.Calibration.fromControlled(
                     "p36_control_"+version.replace(".","_"),version,DIMENSION,
                     "minecraft:desert_pyramids","minecraft:desert_pyramid",
@@ -84,9 +81,8 @@ public final class P36AutomaticEvidenceSmokeTest {
             var hypotheses = raster.inferCalibratedHypotheses(List.of(calibration));
             check(hypotheses.possibleChunkCount()==1
                             && hypotheses.alternatives().getFirst().contains(-887,-879),
-                    "P3.6只复用已经验证的离散几何候选，不直接恢复完整64位Seed");
+                    "P3.6 只复用已经验证的离散几何候选 不直接恢复完整 64 位 Seed");
 
-            // 单独验证已有 P3.5 读取器可以安全回放自动导出的本地证据。
             var archive = Files.createTempFile("p36-client-", ".properties");
             try {
                 Files.writeString(archive,raster.encode()
@@ -96,7 +92,7 @@ public final class P36AutomaticEvidenceSmokeTest {
                 var parsed = ClientVisibleDesertPyramidRaster.read(archive);
                 check(parsed.audit().completeVisiblePerimeter()
                         && parsed.scope().equals(scope),
-                        "自动导出必须能被本地P3.5复核器读取且不伪造来源");
+                        "自动导出必须能被本地 P3.5 复核器读取且不伪造来源");
                 Files.writeString(archive,raster.encode().replace(
                         "origin=CLIENT_OBSERVED_BLOCK_STATES",
                         "origin=CONTROL_WORLD_POSTHOC_FULL"));
@@ -104,7 +100,7 @@ public final class P36AutomaticEvidenceSmokeTest {
                     ClientVisibleDesertPyramidRaster.read(archive);
                     throw new AssertionError("服务端真值不能冒充客户端自动证据");
                 } catch (java.io.IOException expected) {
-                    // 正确拒绝未知来源。
+                    // 正确拒绝未知来源
                 }
             } finally {
                 Files.deleteIfExists(archive);
@@ -124,9 +120,9 @@ public final class P36AutomaticEvidenceSmokeTest {
             expectFailure(() -> AutoDesertFootprintPlan.fromObservedBlue(
                     new AutoDesertFootprintPlan.BlueTerracottaAnchor(Integer.MAX_VALUE,50,0),
                     -64,320),"超大坐标必须失败关闭");
-            System.out.println("P3.6 auto plan+real P3.5 geometry archive and negatives PASS: "+version);
+            System.out.println("P3.6 auto plan and real P3.5 geometry archive PASS "+version);
         }
-        System.out.println("提醒：这只验证自动粗ROI数学与安全，不代表真实跑图自动发现已验收");
+        System.out.println("提醒 这只验证自动粗 ROI 数学与安全 不代表真实跑图自动发现已验收");
     }
 
     private static byte[] synthetic(
