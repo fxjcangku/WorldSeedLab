@@ -365,6 +365,9 @@ class HenselCrtLow48Solver:
         cap_hit = False
 
         for low_val_raw in low_prefixes:
+            if timed_out or time.perf_counter() - t0 > timeout_sec:
+                timed_out = True
+                break
             low_val = int(low_val_raw)
             low_sum0 = low_val + (anchor_mix & low_mask)
             x_low = low_sum0 & low_mask
@@ -381,6 +384,8 @@ class HenselCrtLow48Solver:
             r2 = (base2 >> 17) & (shift_factor - 1)
 
             for dx0, dz0 in anchor.allowed_offsets:
+                if timed_out:
+                    break
                 anchor_pow2 = (anchor_spec.bound & (anchor_spec.bound - 1)) == 0
                 if not anchor_pow2:
                     v0, _ = _v2_and_odd_part(anchor_spec.bound)
@@ -1175,7 +1180,7 @@ class MisRobustTerrainAudit:
             while m:
                 lsb = m & -m
                 v = lsb.bit_length() - 1
-                deg = (adj[v] & cur).bit_count()
+                deg = bin(adj[v] & cur).count("1")
                 if deg < best_deg:
                     best_deg = deg
                     best_v = v
@@ -1184,7 +1189,7 @@ class MisRobustTerrainAudit:
             cur &= ~((1 << best_v) | adj[best_v])
 
         best_mask = greedy_mask
-        best_size = greedy_mask.bit_count()
+        best_size = bin(greedy_mask).count("1")
 
         nodes_visited = 0
         MAX_BNB_NODES = 8192
@@ -1194,7 +1199,7 @@ class MisRobustTerrainAudit:
             if nodes_visited >= MAX_BNB_NODES:
                 return
             nodes_visited += 1
-            avail_cnt = avail_mask.bit_count()
+            avail_cnt = bin(avail_mask).count("1")
             if chosen_cnt + avail_cnt <= best_size:
                 return
             if avail_mask == 0:
@@ -1209,7 +1214,7 @@ class MisRobustTerrainAudit:
             while m:
                 lsb = m & -m
                 u = lsb.bit_length() - 1
-                deg = (adj[u] & avail_mask).bit_count()
+                deg = bin(adj[u] & avail_mask).count("1")
                 if deg < best_deg:
                     best_deg = deg
                     best_u = u

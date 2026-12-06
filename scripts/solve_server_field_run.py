@@ -45,7 +45,10 @@ from wsl_self_dev_algorithms import (
     LCG_MULT,
     REGION_X_MULT,
     REGION_Z_MULT,
+    HenselCrtLow48Solver,
+    PlacementConstraint,
     RandomSpreadSpec,
+    SplitRole,
     potential_chunk,
 )
 from wsl_p48_custom_worldgen_suite import EndCustomRingAndCitySolver, MASK_64
@@ -182,6 +185,20 @@ def vectorized_hensel_solve_linear48(
     v2 = (bound & -bound).bit_length() - 1
     m_odd = bound >> v2
     is_pow2 = (m_odd == 1)
+    if not is_pow2:
+        spec = RandomSpreadSpec("vec:target", spacing, separation, 0)
+        constraints = []
+        for cx, cz in inlier_chunks:
+            rx, rz = cx // spacing, cz // spacing
+            dx, dz = cx - rx * spacing, cz - rz * spacing
+            constraints.append(PlacementConstraint(
+                spec.structure_id, rx, rz, ((dx, dz),), SplitRole.FIT
+            ))
+        report = HenselCrtLow48Solver.solve_full48(
+            {spec.structure_id: spec}, constraints,
+            max_results=64, timeout_sec=2.0,
+        )
+        return sorted(candidate.seed_low48 for candidate in report.candidates)
 
     regs = []
     for cx, cz in inlier_chunks:
@@ -316,6 +333,7 @@ def solve_group_fault_tolerant_fast(
         if 0 <= (cx % spacing) < bound and 0 <= (cz % spacing) < bound
     ]
     n = len(coords)
+    deadline = time.perf_counter() + 30.0
 
     if spread_type == "TRIANGULAR":
         if len(valid_indexed) >= 7:
@@ -344,6 +362,8 @@ def solve_group_fault_tolerant_fast(
     combos = list(itertools.combinations(valid_indexed, sub_size))
     pool: Set[int] = set()
     for sub in combos[:15]:
+        if time.perf_counter() >= deadline:
+            break
         hits = vectorized_hensel_solve_linear48(spacing, separation, [pt for _, pt in sub])
         pool.update(hits)
         best_m = max(
@@ -529,7 +549,7 @@ def solve_field_trace_jsonl(jsonl_lines: Sequence[str], presets_dir: Optional[Pa
             rob = infer_grid_outlier_resilient(raw_coords)
             if not rob:
                 continue
-            spacing, sep, stype = rob[0].spacing, rob[0].separation, rob[0].spread_mode
+            spacing, sep, stype = rob[0].spacing, rob[0].separation, rob[0].spread_type
         else:
             continue
 
@@ -726,6 +746,21 @@ class TestP54AllCoreFieldRunSolver(unittest.TestCase):
         self.assertGreater(ow["full_64bit_world_seed"]["calibrated_posterior"], 0.995)
         self.assertIn("99999999", ow["salt_unmask"]["spigot_overridden_salts"]["minecraft:villages"])
         self.assertGreaterEqual(len(ow["offline_multi_spawner_afk_hotspots"]), 1)
+
+    def test_custom_structure_grid_inference_uses_spread_type(self) -> None:
+        true_seed48 = 0x5EED2602C0DE
+        spec = RandomSpreadSpec("wsltest:overworld_shrines", 28, 8, 81234567)
+        lines = []
+        for seq, (rx, rz) in enumerate((rx, rz) for rx in range(-2, 3) for rz in range(-2, 2)):
+            cx, cz = potential_chunk(true_seed48, rx, rz, spec)
+            lines.append(json.dumps({
+                "schema": "WSL_AGENT_TRACE_V1", "seq": seq, "kind": "FIELD_STRUCTURE_PIN",
+                "dim": "minecraft:overworld", "subject": "wsltest:overworld_shrines",
+                "metrics": {"chunk_x": str(cx), "chunk_z": str(cz)}
+            }))
+        report = solve_field_trace_jsonl(lines)
+        self.assertIsInstance(report["unexplored_structure_radar"], list)
+        self.assertIsInstance(report["dimension_seed_results"], dict)
 
 
 def main() -> None:

@@ -5,8 +5,10 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
+from build_singleplayer_3dim_test_datapack import build_datapack
 from minecraft_versions import SUPPORTED_MINECRAFT_VERSIONS
 from run_known_seed_server import ROOT, controlled_server_command
 from run_p34_custom_worldgen import DATAPACK_NAME, install_modified_salt_pack
@@ -90,6 +92,21 @@ class TargetVersionRoutingTest(unittest.TestCase):
                     install_modified_salt_pack(world, version)
         with self.assertRaises(KeyError):
             install_modified_salt_pack(self.root / "26.1.2", "26.1.2")
+
+    def test_singleplayer_pack_uses_controlled_vanilla_structure_set(self):
+        archive = self.root / "testpack.zip"
+        build_datapack(archive)
+        with zipfile.ZipFile(archive) as zf:
+            pack = json.loads(zf.read("pack.mcmeta"))["pack"]
+            self.assertEqual(pack["supported_formats"], [61, 81])
+            self.assertEqual(pack["min_format"], [61, 0])
+            self.assertEqual(pack["max_format"], [121, 0])
+            placement = json.loads(zf.read(
+                "data/minecraft/worldgen/structure_set/desert_pyramids.json"
+            ))["placement"]
+        self.assertEqual(placement["spacing"], 28)
+        self.assertEqual(placement["separation"], 8)
+        self.assertEqual(placement["salt"], 81234567)
 
 
 if __name__ == "__main__":

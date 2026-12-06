@@ -5,6 +5,7 @@ Unit Tests and Quantitative Benchmark Suite for WorldSeedLab P46 Enhancements
 
 import json
 import random
+import time
 import unittest
 
 from wsl_self_dev_algorithms import (
@@ -191,6 +192,20 @@ class TestWorldSeedLabEnhancements(unittest.TestCase):
         self.assertFalse(report.complete64_recovered)
         self.assertEqual(report.candidates[0].verdict, RobustTerrainVerdict.CONDITIONAL_CANOPY_PERTURBED_UNVERIFIED)
         self.assertEqual(report.candidates[1].verdict, RobustTerrainVerdict.REJECTED_BY_FIT)
+
+    def test_6_hensel_timeout_covers_outer_prefix_loop(self) -> None:
+        constraints = [
+            PlacementConstraint(DESERT_PYRAMID.structure_id, rx, rz, ((dx, dz),), SplitRole.FIT)
+            for rx, rz, dx, dz in [(0, 0, 3, 7), (4, -3, 9, 11)]
+        ]
+        started = time.perf_counter()
+        report = HenselCrtLow48Solver.solve_full48(
+            {DESERT_PYRAMID.structure_id: DESERT_PYRAMID},
+            constraints,
+            timeout_sec=0.001,
+        )
+        self.assertLess(time.perf_counter() - started, 5.0)
+        self.assertEqual(report.completion, HenselCompletion.TIME_BUDGET_EXCEEDED)
 
 
 if __name__ == "__main__":

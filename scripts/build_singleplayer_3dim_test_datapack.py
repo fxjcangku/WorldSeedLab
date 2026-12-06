@@ -23,8 +23,8 @@ def build_datapack(out_zip_path: Path) -> None:
                 "max_format": [121, 0],
             }
         },
-        # Custom Overworld Structure Set (modified non-vanilla spacing=28, separation=8, salt=81234567)
-        "data/wsltest/worldgen/structure_set/overworld_shrines.json": {
+        # Controlled Overworld Structure Set with modified spacing and salt
+        "data/minecraft/worldgen/structure_set/desert_pyramids.json": {
             "structures": [{"structure": "minecraft:desert_pyramid", "weight": 1}],
             "placement": {
                 "type": "minecraft:random_spread",
@@ -59,7 +59,7 @@ def build_datapack(out_zip_path: Path) -> None:
             "target_minecraft": ["26.2", "26.3"],
             "dimensions": ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"],
             "salts": {
-                "wsltest:overworld_shrines": 81234567,
+                "minecraft:desert_pyramids": 81234567,
                 "wsltest:nether_sanctums": 44556677,
                 "wsltest:end_void_spires": 10387313,
             },
