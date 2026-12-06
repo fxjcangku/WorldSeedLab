@@ -8,7 +8,7 @@ on:
         required: true
         default: '26.3'
         type: choice
-        options: ['26.1.2', '26.2', '26.3']
+        options: ['26.2', '26.3']
 
 permissions:
   contents: read

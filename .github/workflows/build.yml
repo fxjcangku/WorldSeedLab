@@ -1,4 +1,4 @@
-name: Fabric Three-Version Build
+name: Fabric Dual-Version Build
 
 on:
   push:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        minecraft: ['26.1.2', '26.2', '26.3']
+        minecraft: ['26.2', '26.3']
     steps:
       - name: Checkout
         uses: actions/checkout@v4
