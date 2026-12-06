@@ -6,6 +6,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -19,22 +20,7 @@ import java.util.Set;
 import java.util.function.LongFunction;
 
 /**
- * P51 High-Precision & Fault-Tolerant Seed Recovery Engine (MC 26.2 & 26.3 Only).
- *
- * <p>Eliminates real-world custom multiplayer server accuracy failure modes:
- * <ol>
- *   <li><b>Zero-Shear + Zero-Anchor Bayesian Mixture Grid Estimator</b>: Tolerates up to 25%
- *       player-built fake structures and same-region collisions while classifying {@code LINEAR}
- *       vs {@code TRIANGULAR} spread via exact discrete PMFs and {@code Cov(r, d) = 0} shear testing.</li>
- *   <li><b>RANSAC Sub-Constellation Fault-Tolerant 48-Bit Solver + Active Twin Radar</b>:
- *       Isolates player-built decoy structures, computes calibrated family & single-seed posteriors,
- *       and pinpoints unvisited structures into &le;2 chunks across parasitic twin families.</li>
- *   <li><b>Neyman-Pearson Soft-LLR Multi-Layer Strata Shortlister</b>: Survives 8%+ broken/modified
- *       bedrock blocks and extracts a compact Top-K shortlist to defeat Xoroshiro128++ 1-step near-twins.</li>
- *   <li><b>Voronoi-Interior De-Aliased + 12D Folded Trimmed Variance Climate Cracker</b>:
- *       Strips {@code BiomeZoomer} boundary jitter and cracks symmetric bimodal custom biomes
- *       (e.g., Terralith dual-weirdness ridges) with joint Strata+Climate log-posterior fusion.</li>
- * </ol>
+ * P51 High-Precision and Fault-Tolerant Seed Recovery Engine for Minecraft 26.2 and 26.3
  */
 public final class HighPrecisionP51Engine {
 
@@ -124,10 +110,6 @@ public final class HighPrecisionP51Engine {
             int retainedInteriorQuarts,
             boolean confidentUnique
     ) {}
-
-    // ========================================================================
-    // 1. Zero-Shear + Zero-Anchor Bayesian Mixture Blind Grid Estimator
-    // ========================================================================
 
     public static List<RobustGridEstimate> inferGridOutlierResilient(
             List<int[]> chunkCoords,
@@ -279,10 +261,6 @@ public final class HighPrecisionP51Engine {
         return pmf;
     }
 
-    // ========================================================================
-    // 2. RANSAC Sub-Constellation Fault-Tolerant 48-Bit Solver + Active Radar
-    // ========================================================================
-
     public static FaultTolerantSolveResult solveLow48FaultTolerant(
             HenselCrtLow48Solver.Spec spec,
             List<int[]> observedChunks,
@@ -320,26 +298,28 @@ public final class HighPrecisionP51Engine {
         Set<Long> candidatePool = new LinkedHashSet<>();
         Map<String, HenselCrtLow48Solver.Spec> specMap = Map.of(spec.structureId(), spec);
 
-        int subsetsTried = 0;
-        while (subsetsTried < maxSubsets && reps.size() >= kSub) {
-            List<HenselCrtLow48Solver.RegionConstraint> shuffled = new ArrayList<>(reps);
-            java.util.Collections.shuffle(shuffled, rng);
-            List<HenselCrtLow48Solver.RegionConstraint> sub = shuffled.subList(0, kSub);
-            HenselCrtLow48Solver.SolveReport rep = HenselCrtLow48Solver.solveFull48(
-                    specMap, sub, 64, 5_000L, () -> false
-            );
-            for (HenselCrtLow48Solver.VerifiedCandidate vc : rep.candidates()) {
-                candidatePool.add(vc.seedLow48());
-            }
-            subsetsTried++;
+        if (reps.size() >= kSub) {
+            List<int[]> indexSubsets = selectDistinctSubsets(reps.size(), kSub, maxSubsets, rng);
+            for (int[] indices : indexSubsets) {
+                List<HenselCrtLow48Solver.RegionConstraint> sub = new ArrayList<>(kSub);
+                for (int idx : indices) {
+                    sub.add(reps.get(idx));
+                }
+                HenselCrtLow48Solver.SolveReport rep = HenselCrtLow48Solver.solveFull48(
+                        specMap, sub, 64, 25_000L, () -> false
+                );
+                for (HenselCrtLow48Solver.VerifiedCandidate vc : rep.candidates()) {
+                    candidatePool.add(vc.seedLow48());
+                }
 
-            int bestMatchesNow = 0;
-            for (long cand : candidatePool) {
-                int m = countExactMatches(cand, spec, observedChunks);
-                if (m > bestMatchesNow) bestMatchesNow = m;
-            }
-            if (bestMatchesNow >= n - maxOutliers && !candidatePool.isEmpty()) {
-                break;
+                int bestMatchesNow = 0;
+                for (long cand : candidatePool) {
+                    int m = countExactMatches(cand, spec, observedChunks);
+                    if (m > bestMatchesNow) bestMatchesNow = m;
+                }
+                if (bestMatchesNow >= n - maxOutliers && !candidatePool.isEmpty()) {
+                    break;
+                }
             }
         }
 
@@ -418,6 +398,54 @@ public final class HighPrecisionP51Engine {
         );
     }
 
+    private static List<int[]> selectDistinctSubsets(int total, int k, int maxSubsets, Random rng) {
+        long binom = 1L;
+        for (int i = 1; i <= k; i++) {
+            binom = (binom * (total - k + i)) / i;
+            if (binom > 4096L) break;
+        }
+        if (binom <= 4096L) {
+            List<int[]> all = new ArrayList<>((int) binom);
+            int[] cur = new int[k];
+            collectCombinations(0, 0, total, k, cur, all);
+            if (all.size() > maxSubsets) {
+                Collections.shuffle(all, rng);
+                return all.subList(0, maxSubsets);
+            }
+            return all;
+        }
+        List<int[]> sampled = new ArrayList<>(maxSubsets);
+        Set<String> seen = new LinkedHashSet<>();
+        int[] pool = new int[total];
+        for (int i = 0; i < total; i++) pool[i] = i;
+        int attempts = 0;
+        while (sampled.size() < maxSubsets && attempts++ < maxSubsets * 8) {
+            for (int i = 0; i < k; i++) {
+                int swapIdx = i + rng.nextInt(total - i);
+                int tmp = pool[i];
+                pool[i] = pool[swapIdx];
+                pool[swapIdx] = tmp;
+            }
+            int[] pick = Arrays.copyOf(pool, k);
+            Arrays.sort(pick);
+            if (seen.add(Arrays.toString(pick))) {
+                sampled.add(pick);
+            }
+        }
+        return sampled;
+    }
+
+    private static void collectCombinations(int start, int depth, int n, int k, int[] cur, List<int[]> out) {
+        if (depth == k) {
+            out.add(Arrays.copyOf(cur, k));
+            return;
+        }
+        for (int i = start; i <= n - (k - depth); i++) {
+            cur[depth] = i;
+            collectCombinations(i + 1, depth + 1, n, k, cur, out);
+        }
+    }
+
     private static int countExactMatches(long seed48, HenselCrtLow48Solver.Spec spec, List<int[]> chunks) {
         int m = 0;
         for (int[] ch : chunks) {
@@ -469,10 +497,6 @@ public final class HighPrecisionP51Engine {
         }
         return new ActiveTwinRadarForecast(targetRegionX, targetRegionZ, pinpoints, top2Sum, entropy);
     }
-
-    // ========================================================================
-    // 3. Neyman-Pearson Soft LLR Multi-Layer Strata Shortlister
-    // ========================================================================
 
     public static NeymanPearsonStrataResult rankHigh16ByNeymanPearsonStrata(
             long verifiedLow48,
@@ -566,10 +590,6 @@ public final class HighPrecisionP51Engine {
                 posterior, bestFlips, posterior >= 0.995 && margin >= 6.0
         );
     }
-
-    // ========================================================================
-    // 4. Voronoi-Interior De-Aliased + 12D Folded Trimmed Variance Cracker
-    // ========================================================================
 
     public static List<CustomWorldgenSeedCracker.BlindBiomeQuart> filterVoronoiSafeInteriorQuarts(
             List<CustomWorldgenSeedCracker.BlindBiomeQuart> observations,

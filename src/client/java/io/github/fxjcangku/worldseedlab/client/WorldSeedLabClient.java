@@ -62,7 +62,14 @@ public final class WorldSeedLabClient implements ClientModInitializer {
 	private AgentForensicRecorder forensicRecorder;
 	private Path presetPacksDir;
 	private volatile boolean fieldRunActive = false;
+	private RequestedScreen requestedScreen;
 	private int clientTicks;
+
+	private enum RequestedScreen {
+		DASHBOARD,
+		MAP,
+		COMMAND_CENTER
+	}
 
 	@Override
 	public void onInitializeClient() {
@@ -99,14 +106,15 @@ public final class WorldSeedLabClient implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(minecraft -> {
 			while (panelKey.consumeClick()) {
 				if (minecraft.player != null) {
-					PlatformScreens.open(minecraft, probe, automatic);
+					requestedScreen = RequestedScreen.DASHBOARD;
 				}
 			}
 			while (cmdCenterKey.consumeClick()) {
 				if (minecraft.player != null) {
-					PlatformScreens.openCommandCenter(minecraft, probe, automatic, strataProbe, webBridge, forensicRecorder);
+					requestedScreen = RequestedScreen.COMMAND_CENTER;
 				}
 			}
+			openRequestedScreen(minecraft);
 			probe.tick(minecraft);
 			quart.tick(minecraft);
 			footprint.tick(minecraft);
@@ -121,6 +129,7 @@ public final class WorldSeedLabClient implements ClientModInitializer {
 		});
 
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+			requestedScreen = null;
 			fieldRunActive = false;
 			webBridge.stop();
 			strataProbe.clear();
@@ -340,7 +349,7 @@ public final class WorldSeedLabClient implements ClientModInitializer {
 
 			var wslRoot = ClientCommands.literal("wsl")
 				.executes(context -> {
-					PlatformScreens.openCommandCenter(Minecraft.getInstance(), probe, automatic, strataProbe, webBridge, forensicRecorder);
+					requestedScreen = RequestedScreen.COMMAND_CENTER;
 					return 1;
 				})
 				.then(ClientCommands.literal("开始").executes(context -> runFieldStart(context.getSource())))
@@ -352,11 +361,11 @@ public final class WorldSeedLabClient implements ClientModInitializer {
 				.then(ClientCommands.literal("导出").executes(context -> runFieldFinish(context.getSource())))
 				.then(ClientCommands.literal("dc").executes(context -> runFieldFinish(context.getSource())))
 				.then(ClientCommands.literal("面板").executes(context -> {
-					PlatformScreens.openCommandCenter(Minecraft.getInstance(), probe, automatic, strataProbe, webBridge, forensicRecorder);
+					requestedScreen = RequestedScreen.COMMAND_CENTER;
 					return 1;
 				}))
 				.then(ClientCommands.literal("mb").executes(context -> {
-					PlatformScreens.openCommandCenter(Minecraft.getInstance(), probe, automatic, strataProbe, webBridge, forensicRecorder);
+					requestedScreen = RequestedScreen.COMMAND_CENTER;
 					return 1;
 				}))
 				.then(ClientCommands.literal("诊断").executes(context -> runServerDiagnostic(context.getSource())))
@@ -364,11 +373,11 @@ public final class WorldSeedLabClient implements ClientModInitializer {
 				.then(ClientCommands.literal("副屏").executes(context -> toggleWebBridge(context.getSource())))
 				.then(ClientCommands.literal("fp").executes(context -> toggleWebBridge(context.getSource())))
 				.then(ClientCommands.literal("地图").executes(context -> {
-					PlatformScreens.openMap(Minecraft.getInstance(), probe);
+					requestedScreen = RequestedScreen.MAP;
 					return 1;
 				}))
 				.then(ClientCommands.literal("dt").executes(context -> {
-					PlatformScreens.openMap(Minecraft.getInstance(), probe);
+					requestedScreen = RequestedScreen.MAP;
 					return 1;
 				}))
 				.then(ClientCommands.literal("纪元").executes(context -> {
@@ -401,11 +410,11 @@ public final class WorldSeedLabClient implements ClientModInitializer {
 					.then(ClientCommands.argument("memo", StringArgumentType.greedyString()).executes(context ->
 						runNote(context.getSource(), StringArgumentType.getString(context, "memo")))))
 				.then(ClientCommands.literal("gui").executes(context -> {
-					PlatformScreens.open(Minecraft.getInstance(), probe, automatic);
+					requestedScreen = RequestedScreen.DASHBOARD;
 					return 1;
 				}))
 				.then(ClientCommands.literal("cmd").executes(context -> {
-					PlatformScreens.openCommandCenter(Minecraft.getInstance(), probe, automatic, strataProbe, webBridge, forensicRecorder);
+					requestedScreen = RequestedScreen.COMMAND_CENTER;
 					return 1;
 				}))
 				.then(ClientCommands.literal("help").executes(context -> {
@@ -413,7 +422,7 @@ public final class WorldSeedLabClient implements ClientModInitializer {
 					return 1;
 				}))
 				.then(ClientCommands.literal("map").executes(context -> {
-					PlatformScreens.openMap(Minecraft.getInstance(), probe);
+					requestedScreen = RequestedScreen.MAP;
 					return 1;
 				}))
 				.then(ClientCommands.literal("status").executes(context -> {
@@ -485,7 +494,7 @@ public final class WorldSeedLabClient implements ClientModInitializer {
 
 			dispatcher.register(ClientCommands.literal("种子")
 				.executes(context -> {
-					PlatformScreens.openCommandCenter(Minecraft.getInstance(), probe, automatic, strataProbe, webBridge, forensicRecorder);
+					requestedScreen = RequestedScreen.COMMAND_CENTER;
 					return 1;
 				})
 				.then(ClientCommands.literal("开始").executes(context -> runFieldStart(context.getSource())))
@@ -493,13 +502,13 @@ public final class WorldSeedLabClient implements ClientModInitializer {
 				.then(ClientCommands.literal("采样").executes(context -> runSmartStrata(context.getSource())))
 				.then(ClientCommands.literal("导出").executes(context -> runFieldFinish(context.getSource())))
 				.then(ClientCommands.literal("面板").executes(context -> {
-					PlatformScreens.openCommandCenter(Minecraft.getInstance(), probe, automatic, strataProbe, webBridge, forensicRecorder);
+					requestedScreen = RequestedScreen.COMMAND_CENTER;
 					return 1;
 				}))
 				.then(ClientCommands.literal("诊断").executes(context -> runServerDiagnostic(context.getSource())))
 				.then(ClientCommands.literal("副屏").executes(context -> toggleWebBridge(context.getSource())))
 				.then(ClientCommands.literal("地图").executes(context -> {
-					PlatformScreens.openMap(Minecraft.getInstance(), probe);
+					requestedScreen = RequestedScreen.MAP;
 					return 1;
 				}))
 				.then(ClientCommands.literal("纪元").executes(context -> {
@@ -519,7 +528,21 @@ public final class WorldSeedLabClient implements ClientModInitializer {
 					.then(ClientCommands.argument("memo", StringArgumentType.greedyString()).executes(context ->
 						runNote(context.getSource(), StringArgumentType.getString(context, "memo"))))));
 		});
-		LOGGER.info("WorldSeedLab ready for Minecraft {}", gameVersion);
+		LOGGER.info("WorldSeedLab P1 ready for Minecraft {} biome capture disabled until manual activation", gameVersion);
+	}
+
+	private void openRequestedScreen(Minecraft minecraft) {
+		RequestedScreen target = requestedScreen;
+		requestedScreen = null;
+		if (target == null || minecraft.player == null) {
+			return;
+		}
+		switch (target) {
+			case DASHBOARD -> PlatformScreens.open(minecraft, probe, automatic);
+			case MAP -> PlatformScreens.openMap(minecraft, probe);
+			case COMMAND_CENTER -> PlatformScreens.openCommandCenter(
+				minecraft, probe, automatic, strataProbe, webBridge, forensicRecorder);
+		}
 	}
 
 	private LiteralArgumentBuilder<FabricClientCommandSource> buildPinSubtree(String literalName) {

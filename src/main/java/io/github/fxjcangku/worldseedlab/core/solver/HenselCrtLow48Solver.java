@@ -12,12 +12,8 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 
 /**
- * P46 Self-Developed 2-adic Hensel Bit-Lifting + Chinese Remainder Theorem (CRT)
- * + Anchor-Region Affine Inverse Stride Low-48 Seed Solver.
- *
- * <p>Eliminates external Z3 process dependency for bounded/full 48-bit RandomSpread structure
- * seed recovery while strictly preserving FIT / HOLDOUT separation, Fail-Closed semantics,
- * and exact {@link LegacyLcg48} verification.
+ * P46 Self-Developed 2-adic Hensel Bit-Lifting and Chinese Remainder Theorem
+ * Anchor-Region Affine Inverse Stride Low-48 Seed Solver
  */
 public final class HenselCrtLow48Solver {
 
@@ -27,10 +23,6 @@ public final class HenselCrtLow48Solver {
     public static final long REGION_X_MULT = 341873128712L;
     public static final long REGION_Z_MULT = 132897987541L;
 
-    /**
-     * Discovered parasitic 1D lattice generator for bound=24 structures (747 * 2^35):
-     * satisfies (0x5DEECE66D * 747) mod 8192 = 15 (0 mod 3) and (0x5DEECE66D^2 * 747) mod 8192 = 99 (0 mod 3).
-     */
     public static final long PARASITIC_DELTA_BOUND24 = 0x1758_0000_0000L;
 
     private HenselCrtLow48Solver() {}
@@ -51,7 +43,7 @@ public final class HenselCrtLow48Solver {
     public record OffsetPair(int dx, int dz) {
         public OffsetPair {
             if (dx < 0 || dz < 0) {
-                throw new IllegalArgumentException("Negative structure offset: " + dx + "," + dz);
+                throw new IllegalArgumentException("Negative structure offset " + dx + " " + dz);
             }
         }
     }
@@ -78,7 +70,7 @@ public final class HenselCrtLow48Solver {
         public Spec {
             Objects.requireNonNull(structureId, "structureId");
             if (spacing <= separation || separation < 0) {
-                throw new IllegalArgumentException("Invalid spacing/separation");
+                throw new IllegalArgumentException("Invalid spacing or separation");
             }
         }
 
@@ -312,7 +304,10 @@ public final class HenselCrtLow48Solver {
         RegionConstraint anchor = fitObs.get(bestAnchorIdx);
         Spec anchorSpec = specs.get(anchor.structureId());
         int anchorBound = anchorSpec.bound();
-        int m0 = ((anchorBound & (anchorBound - 1)) == 0) ? 1 : (anchorBound >>> Integer.numberOfTrailingZeros(anchorBound));
+        boolean anchorPow2 = (anchorBound & (anchorBound - 1)) == 0;
+        int v0 = anchorPow2 ? 0 : Integer.numberOfTrailingZeros(anchorBound);
+        int v0Mask = (1 << v0) - 1;
+        int m0 = anchorPow2 ? 1 : (anchorBound >>> v0);
         long anchorMix = regionMixer(anchor.regionX(), anchor.regionZ(), anchorSpec.salt());
 
         List<RegionConstraint> otherFit = new ArrayList<>();
@@ -324,15 +319,44 @@ public final class HenselCrtLow48Solver {
             return (double) c.allowedOffsets().size() / ((double) b * b);
         }));
 
+        int otherCount = otherFit.size();
+        long[] otherMix = new long[otherCount];
+        int[] otherBound = new int[otherCount];
+        boolean[] otherPow2 = new boolean[otherCount];
+        int[] otherSingleDx = new int[otherCount];
+        int[] otherSingleDz = new int[otherCount];
+        OffsetPair[][] otherAllowed = new OffsetPair[otherCount][];
+        for (int i = 0; i < otherCount; i++) {
+            RegionConstraint c = otherFit.get(i);
+            Spec sp = specs.get(c.structureId());
+            int bnd = sp.bound();
+            otherMix[i] = regionMixer(c.regionX(), c.regionZ(), sp.salt());
+            otherBound[i] = bnd;
+            otherPow2[i] = (bnd & (bnd - 1)) == 0;
+            List<OffsetPair> allowed = c.allowedOffsets();
+            if (allowed.size() == 1) {
+                OffsetPair only = allowed.getFirst();
+                otherSingleDx[i] = only.dx();
+                otherSingleDz[i] = only.dz();
+                otherAllowed[i] = null;
+            } else {
+                otherSingleDx[i] = -1;
+                otherSingleDz[i] = -1;
+                otherAllowed[i] = allowed.toArray(OffsetPair[]::new);
+            }
+        }
+
         long aInvUpper = BigInteger.valueOf(LCG_MULT)
                 .modInverse(BigInteger.ONE.shiftLeft(upperBits))
                 .longValue() & upperMask;
-        int shiftFactor = 1 << (kBits - 17);
+        int shiftBits = kBits - 17;
+        int shiftFactor = 1 << shiftBits;
         int shiftInvModM0 = m0 > 1
                 ? BigInteger.valueOf(shiftFactor).modInverse(BigInteger.valueOf(m0)).intValue()
                 : 1;
         long aHigh = (LCG_MULT >>> kBits) & upperMask;
         long aLow = LCG_MULT & lowMask;
+        long stepY2 = (LCG_MULT * m0) & upperMask;
 
         Map<Long, VerifiedCandidate> verified = new LinkedHashMap<>();
         long evaluatedStrides = 0L;
@@ -356,11 +380,17 @@ public final class HenselCrtLow48Solver {
             int r2 = (int) ((base2 >>> 17) & (shiftFactor - 1));
 
             for (OffsetPair target0 : anchor.allowedOffsets()) {
-                int y1Rem = m0 > 1 ? Math.floorMod((target0.dx() - r1) * shiftInvModM0, m0) : 0;
-                int y2Rem = m0 > 1 ? Math.floorMod((target0.dz() - r2) * shiftInvModM0, m0) : 0;
+                int targetDx = target0.dx();
+                int targetDz = target0.dz();
+                if (!anchorPow2 && (((r1 ^ targetDx) & v0Mask) != 0 || ((r2 ^ targetDz) & v0Mask) != 0)) {
+                    continue;
+                }
+                int y1Rem = m0 > 1 ? Math.floorMod((targetDx - r1) * shiftInvModM0, m0) : 0;
+                int y2Rem = m0 > 1 ? Math.floorMod((targetDz - r2) * shiftInvModM0, m0) : 0;
+                long y2 = (b2Base + LCG_MULT * y1Rem) & upperMask;
 
-                for (long y1 = y1Rem; y1 < upperSpace; y1 += m0) {
-                    if ((evaluatedStrides++ & 0x3FFF) == 0) {
+                for (long y1 = y1Rem; y1 < upperSpace; y1 += m0, y2 = (y2 + stepY2) & upperMask) {
+                    if ((evaluatedStrides++ & 0xFFFF) == 0) {
                         if (cancelled.getAsBoolean()) {
                             stopReason = Completion.CANCELLED;
                             break outer;
@@ -371,27 +401,28 @@ public final class HenselCrtLow48Solver {
                         }
                     }
 
-                    long y2 = (b2Base + LCG_MULT * y1) & upperMask;
-                    if (m0 > 1 && (y2 % m0) != y2Rem) {
+                    if (m0 > 1 && (((int) y2) % m0) != y2Rem) {
                         continue;
                     }
-                    long bits1 = (y1 << (kBits - 17)) | r1;
-                    long bits2 = (y2 << (kBits - 17)) | r2;
-                    int dx0 = ((anchorBound & (anchorBound - 1)) == 0)
-                            ? (int) ((anchorBound * bits1) >> 31)
-                            : (int) (bits1 % anchorBound);
-                    if (dx0 != target0.dx()) continue;
-                    int dz0 = ((anchorBound & (anchorBound - 1)) == 0)
-                            ? (int) ((anchorBound * bits2) >> 31)
-                            : (int) (bits2 % anchorBound);
-                    if (dz0 != target0.dz()) continue;
+                    int bits1 = (int) ((y1 << shiftBits) | r1);
+                    int bits2 = (int) ((y2 << shiftBits) | r2);
+                    int dx0 = anchorPow2
+                            ? (int) (((long) anchorBound * bits1) >> 31)
+                            : (bits1 % anchorBound);
+                    if (dx0 != targetDx) continue;
+                    int dz0 = anchorPow2
+                            ? (int) (((long) anchorBound * bits2) >> 31)
+                            : (bits2 % anchorBound);
+                    if (dz0 != targetDz) continue;
 
                     long w = ((y1 - b1Base) * aInvUpper) & upperMask;
                     long uXor = w ^ aHigh;
                     long u = (uXor - m0HighPlusCarry) & upperMask;
                     long seed48 = lowVal | (u << kBits);
 
-                    if (!matchesAllFast(seed48, otherFit, specs)) {
+                    if (!matchesAllFastPrecompiled(
+                            seed48, otherCount, otherMix, otherBound, otherPow2,
+                            otherSingleDx, otherSingleDz, otherAllowed)) {
                         continue;
                     }
                     if (verified.containsKey(seed48)) {
@@ -434,26 +465,43 @@ public final class HenselCrtLow48Solver {
         );
     }
 
-    private static boolean matchesAllFast(long seed48, List<RegionConstraint> list, Map<String, Spec> specs) {
-        for (RegionConstraint c : list) {
-            Spec sp = specs.get(c.structureId());
-            long mix = regionMixer(c.regionX(), c.regionZ(), sp.salt());
-            long s0 = ((seed48 + mix) ^ LCG_MULT) & MASK_48;
+    private static boolean matchesAllFastPrecompiled(
+            long seed48,
+            int count,
+            long[] mixArr,
+            int[] boundArr,
+            boolean[] pow2Arr,
+            int[] singleDxArr,
+            int[] singleDzArr,
+            OffsetPair[][] allowedArr
+    ) {
+        for (int i = 0; i < count; i++) {
+            long s0 = ((seed48 + mixArr[i]) ^ LCG_MULT) & MASK_48;
             long s1 = (s0 * LCG_MULT + LCG_ADD) & MASK_48;
-            long s2 = (s1 * LCG_MULT + LCG_ADD) & MASK_48;
-            long b1 = s1 >>> 17;
-            long b2 = s2 >>> 17;
-            int bnd = sp.bound();
-            int dx = ((bnd & (bnd - 1)) == 0) ? (int) ((bnd * b1) >> 31) : (int) (b1 % bnd);
-            int dz = ((bnd & (bnd - 1)) == 0) ? (int) ((bnd * b2) >> 31) : (int) (b2 % bnd);
-            boolean hit = false;
-            for (OffsetPair p : c.allowedOffsets()) {
-                if (p.dx() == dx && p.dz() == dz) {
-                    hit = true;
-                    break;
+            int b1 = (int) (s1 >>> 17);
+            int bnd = boundArr[i];
+            boolean pow2 = pow2Arr[i];
+            int dx = pow2 ? (int) (((long) bnd * b1) >> 31) : (b1 % bnd);
+            int singleDx = singleDxArr[i];
+            if (singleDx >= 0) {
+                if (dx != singleDx) return false;
+                long s2 = (s1 * LCG_MULT + LCG_ADD) & MASK_48;
+                int b2 = (int) (s2 >>> 17);
+                int dz = pow2 ? (int) (((long) bnd * b2) >> 31) : (b2 % bnd);
+                if (dz != singleDzArr[i]) return false;
+            } else {
+                long s2 = (s1 * LCG_MULT + LCG_ADD) & MASK_48;
+                int b2 = (int) (s2 >>> 17);
+                int dz = pow2 ? (int) (((long) bnd * b2) >> 31) : (b2 % bnd);
+                boolean hit = false;
+                for (OffsetPair p : allowedArr[i]) {
+                    if (p.dx() == dx && p.dz() == dz) {
+                        hit = true;
+                        break;
+                    }
                 }
+                if (!hit) return false;
             }
-            if (!hit) return false;
         }
         return true;
     }

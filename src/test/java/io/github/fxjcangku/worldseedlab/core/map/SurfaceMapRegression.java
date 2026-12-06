@@ -17,7 +17,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 
-/** 受控合成读取器验证逐方块链路；不把本测试当作真实 Fabric 地表验收。 */
+/** 受控合成读取器验证逐方块链路 不把本测试当作真实 Fabric 地表验收 */
 public final class SurfaceMapRegression {
     private static final String WORLD = "e".repeat(64), OTHER = "f".repeat(64);
     private static final String DIM = "minecraft:overworld";
@@ -57,7 +57,7 @@ public final class SurfaceMapRegression {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
             }
         }
-        System.out.println("WorldSeedLab block surface map regression passed (controlled fixture, not Fabric GUI).");
+        System.out.println("WorldSeedLab block surface map regression passed for Minecraft 26.2 and 26.3");
     }
 
     private static void horizontalRunsNeverFillGaps() {
@@ -69,7 +69,7 @@ public final class SurfaceMapRegression {
         var view = new MapView(new MapQuery(0, 0, 4, 4, MapLayer.SURFACE_COLOR, 64, "26.2"),
                 List.of(), List.of(), cells, false, "controlled run fixture");
         check(view.surfaceRuns().size() == 4 && view.surfaceRuns().get(0).length() == 2,
-                "runs merge only adjacent identical colors, independent of input ordering");
+                "runs merge only adjacent identical colors independent of input ordering");
         check(view.surfaceRuns().stream().mapToInt(MapView.SurfaceRun::length).sum() == cells.size(),
                 "a missing column must not be included in a color run");
         check(view.surfaceRuns().stream().noneMatch(r -> r.blockZ() == 0 && r.blockX() <= 2
@@ -93,7 +93,7 @@ public final class SurfaceMapRegression {
                 "surface progress is committed only after a complete tile");
         MapView view = repository.query(query);
         check(view.cells().isEmpty() && view.surfaceCells().size() == 256,
-                "surface layer must contain 256 genuine columns, not 16 enlarged quart cells");
+                "surface layer must contain 256 genuine columns not 16 enlarged quart cells");
         var positions = new HashSet<String>();
         for (var cell : view.surfaceCells()) positions.add(cell.blockX() + "," + cell.blockZ());
         check(positions.size() == 256, "every block column must have its own independent position");
@@ -101,11 +101,13 @@ public final class SurfaceMapRegression {
                 .surfaceCells().size() == 16, "viewport clipping must preserve one-block granularity");
         check(repository.query(new MapQuery(-24, 56, 4, 4, MapLayer.SURFACE_COLOR, 64))
                 .surfaceCells().isEmpty(), "unspecified game version must fail closed");
-        var oldVersion = new MapQuery(-24, 56, 4, 4, MapLayer.SURFACE_COLOR, 64, "26.1.2");
-        check(repository.query(oldVersion).surfaceCells().isEmpty(), "versions must never share surface tiles");
-        check(store.loadSurfaceCompleted(WORLD, DIM, "26.1.2").isEmpty(), "completion is version isolated");
-        store.appendSurface(copy(sample, WORLD, DIM, "26.1.2", -2, 3));
-        check(repository.query(oldVersion).surfaceCells().size() == 256
+        reject(() -> new MapQuery(-24, 56, 4, 4, MapLayer.SURFACE_COLOR, 64, "26.1.2"),
+                "retired 26.1.2 must be rejected by MapQuery");
+        var nextVersion = new MapQuery(-24, 56, 4, 4, MapLayer.SURFACE_COLOR, 64, "26.3");
+        check(repository.query(nextVersion).surfaceCells().isEmpty(), "versions must never share surface tiles");
+        check(store.loadSurfaceCompleted(WORLD, DIM, "26.3").isEmpty(), "completion is version isolated");
+        store.appendSurface(copy(sample, WORLD, DIM, "26.3", -2, 3));
+        check(repository.query(nextVersion).surfaceCells().size() == 256
                         && repository.query(query).surfaceCells().size() == 256,
                 "both supported versions must coexist without overwrite");
         check(java.util.Arrays.equals(original, Files.readAllBytes(store.dataPath(WORLD, DIM))),
@@ -137,7 +139,7 @@ public final class SurfaceMapRegression {
         check(!writer.offerSurface(copy(sample, OTHER, DIM, "26.2", -2, 3)), "writer rejects foreign world");
         check(!writer.offerSurface(copy(sample, WORLD, "minecraft:the_nether", "26.2", -2, 3)),
                 "writer rejects foreign dimension");
-        check(!writer.offerSurface(copy(sample, WORLD, DIM, "26.1.2", -2, 3)), "writer rejects foreign version");
+        check(!writer.offerSurface(copy(sample, WORLD, DIM, "26.3", -2, 3)), "writer rejects foreign version");
         check(writer.offerSurface(sample), "surface should enter the existing bounded writer");
         check(writer.closeAndAwait(3000), "accepted surface must drain after normal stop");
         check(writer.writtenSurfaceChunks() == 1 && writer.failure() == null,

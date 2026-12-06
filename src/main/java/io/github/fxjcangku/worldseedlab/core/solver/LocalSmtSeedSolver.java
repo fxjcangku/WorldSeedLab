@@ -13,11 +13,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 可选本地 Z3 命令行后端：只运行离线 SMT-LIB2 模型，不连接 Minecraft。
- *
- * <p>所有模型必须重新通过既有精确 Java RandomSpread 计算与
- * 独立 HOLDOUT 约束。无外部 Z3 时不偷偷降级为漫长的全空间枚举。
- * Z3 是可替换的通用 SMT 后端，不依赖也不捆绑任何 SeedCrackerX 源码。
+ * 可选本地 Z3 命令行后端 只运行离线 SMT-LIB2 模型 不连接 Minecraft
  */
 public final class LocalSmtSeedSolver {
     private static final Pattern HEX =
@@ -27,6 +23,11 @@ public final class LocalSmtSeedSolver {
     private static final Pattern DECIMAL =
             Pattern.compile("seed48\\s+\\(_ bv([0-9]+) 48\\)");
     private static final int MAX_OUTPUT_BYTES = 64 * 1024;
+    private static final List<Path> STANDARD_Z3_PATHS = List.of(
+            Path.of("/opt/homebrew/bin/z3"),
+            Path.of("/usr/local/bin/z3"),
+            Path.of("/usr/bin/z3")
+    );
 
     private LocalSmtSeedSolver() {}
 
@@ -61,11 +62,6 @@ public final class LocalSmtSeedSolver {
         }
     }
 
-    /**
-     * 整体时间上限适用于全部候选，不是每条查询重新给 30 秒。
-     *
-     * @param z3Executable 默认传入固定的 "z3"；不会通过 shell 解释用户参数
-     */
     public static Outcome search(
             SolverResearchInput input, SymbolicRandomSpread.Options options,
             String z3Executable, int maximumModels
@@ -106,11 +102,7 @@ public final class LocalSmtSeedSolver {
 
                 Process process;
                 try {
-                    process = new ProcessBuilder(z3Executable, "-smt2", "-memory:512",
-                            script.toString())
-                            .redirectErrorStream(true)
-                            .redirectOutput(answer.toFile())
-                            .start();
+                    process = startZ3Process(z3Executable, script, answer);
                 } catch (IOException unavailable) {
                     return done(Status.BACKEND_UNAVAILABLE, calls, badHoldout, badExact,
                             accepted, "没有找到 Z3 本地命令；请安装后显式运行", input);
@@ -210,7 +202,27 @@ public final class LocalSmtSeedSolver {
         }
     }
 
-    /** 不解析不可信的 arbitrary output；只接受 Z3 get-value 的48位标准形式。 */
+    private static Process startZ3Process(String z3Executable, Path script, Path answer) throws IOException {
+        try {
+            return new ProcessBuilder(z3Executable, "-smt2", "-memory:1024", script.toString())
+                    .redirectErrorStream(true)
+                    .redirectOutput(answer.toFile())
+                    .start();
+        } catch (IOException primaryFailure) {
+            if ("z3".equals(z3Executable)) {
+                for (Path fallback : STANDARD_Z3_PATHS) {
+                    if (Files.isExecutable(fallback)) {
+                        return new ProcessBuilder(fallback.toString(), "-smt2", "-memory:1024", script.toString())
+                                .redirectErrorStream(true)
+                                .redirectOutput(answer.toFile())
+                                .start();
+                    }
+                }
+            }
+            throw primaryFailure;
+        }
+    }
+
     public static long parseModel(String model) {
         Objects.requireNonNull(model);
         for (Pattern pattern : new Pattern[] {HEX, BINARY, DECIMAL}) {

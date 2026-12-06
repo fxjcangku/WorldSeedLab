@@ -3,20 +3,21 @@ package io.github.fxjcangku.worldseedlab.core.solver;
 import io.github.fxjcangku.worldseedlab.core.compatibility.StructureObservation.ChunkBounds;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 /**
- * 独立构造 random_spread Legacy LCG 的 SMT-LIB2 位向量约束。
+ * 独立构造 random_spread Legacy LCG 的 SMT-LIB2 位向量约束
  *
- * <p>不同于 P2.7 挨个枚举，求解后端可利用已知结构起始区块的位约束反推
- * 低 48 位候选。仅需本机外部标准 SMT-LIB2 求解器；不依赖 SeedCrackerX 源码。
+ * <p>不同于 P2.7 挨个枚举 求解后端可利用已知结构起始区块的位约束反推
+ * 低 48 位候选 仅需本机外部标准 SMT-LIB2 求解器 不依赖 SeedCrackerX 源码
  *
- * <p>对非二的幂边界，nextInt 可能出现拒绝采样。本模型展开有限次数的
- * 拒绝路径，并断言每次调用在规定次数内接受。因此 UNSAT 不构成完整
- * 48 位空间不可满足性的数学证明，结果中的候选仍必须经过精确 Java 复核。
+ * <p>对非二的幂边界 nextInt 可能出现拒绝采样 本模型展开有限次数的
+ * 拒绝路径 并断言每次调用在规定次数内接受 因此 UNSAT 不构成完整
+ * 48 位空间不可满足性的数学证明 结果中的候选仍必须经过精确 Java 复核
  */
 public final class SymbolicRandomSpread {
     private static final long MASK = (1L << 48) - 1;
@@ -55,8 +56,8 @@ public final class SymbolicRandomSpread {
 
         var script = new Builder(options);
         script.raw("; WorldSeedLab original legacy random-spread bit-vector constraint model");
-        script.raw("; 48-bit potential structure placement ONLY; not a 64-bit world Seed");
-        script.raw("; FIT samples encoded; HOLDOUT samples verified with exact Java RNG afterward");
+        script.raw("; 48-bit potential structure placement ONLY not a 64-bit world Seed");
+        script.raw("; FIT samples encoded HOLDOUT samples verified with exact Java RNG afterward");
         script.raw("(set-logic QF_BV)");
         script.raw("(set-option :produce-models true)");
         script.raw("(set-option :timeout " + options.timeoutMillis() + ")");
@@ -65,6 +66,9 @@ public final class SymbolicRandomSpread {
         script.raw("(assert (bvuge seed48 " + bv(window.startInclusive()) + "))");
         if (window.endExclusive() < CandidateSeedSearch.TOTAL_48) {
             script.raw("(assert (bvult seed48 " + bv(window.endExclusive()) + "))");
+        }
+        if (window.startInclusive() + 1 == window.endExclusive()) {
+            script.raw("(assert (= seed48 " + bv(window.startInclusive()) + "))");
         }
         for (long excluded : excludedModels) {
             if (excluded < 0 || excluded >= CandidateSeedSearch.TOTAL_48) {
@@ -83,9 +87,7 @@ public final class SymbolicRandomSpread {
             }
             fits++;
             RandomSpreadSpec spec = input.models().get(constraint.structureSetId());
-            // 同一 Region 只建模一次 RNG；每种朝向只加入实际可能的偏移窗口。
-            // 不使用外包矩形扩大候选集合，多个朝向按逻辑 OR 连接。
-            Map<Region, List<int[]>> offsetWindows = new java.util.LinkedHashMap<>();
+            Map<Region, List<int[]>> offsetWindows = new LinkedHashMap<>();
             for (ChunkBounds b : constraint.alternativeStartChunks()) {
                 long rx0 = Math.floorDiv(b.minX(), spec.spacing());
                 long rx1 = Math.floorDiv(b.maxX(), spec.spacing());
@@ -126,8 +128,6 @@ public final class SymbolicRandomSpread {
                     allowedForRegion.add("(and " + inclusive(x.value(), w[0], w[1])
                             + " " + inclusive(z.value(), w[2], w[3]) + ")");
                 }
-                // 非二幂 nextInt 的有限拒绝路径，只约束被 OR 选中的 Region。
-                // 不能对尚未选中的其他朝向强制其 RNG 路径必须在 N 次内接受。
                 permitted.add("(and " + x.validPath() + " " + z.validPath()
                         + " " + disjunction(allowedForRegion) + ")");
             }
@@ -142,10 +142,6 @@ public final class SymbolicRandomSpread {
                             .anyMatch(x -> !isPowerOfTwo(x.offsetBound())));
     }
 
-    /**
-     * 强制独立 FIT/HOLDOUT 分组；禁用跨世界、维度、版本和重复 region 证据。
-     * 输入必须是明确的起始区块约束，而不是肉眼看到的方块坐标。
-     */
     public static void validateEvidence(SolverResearchInput input) {
         Map<String, RandomSpreadSpec> models = input.models();
         List<StartPlacementConstraint> evidence = input.constraints();
@@ -215,6 +211,10 @@ public final class SymbolicRandomSpread {
         return "#x%012x".formatted(word & MASK);
     }
 
+    private static String bv32(long word) {
+        return "#x%08x".formatted(word & 0xFFFF_FFFFL);
+    }
+
     private record Region(int x, int z) {}
 
     private record Offset(String value, String afterState, String validPath) {}
@@ -241,10 +241,6 @@ public final class SymbolicRandomSpread {
             return name;
         }
 
-        /**
-         * nextInt(bound) 会消耗 LCG 状态；非二幂时允许最多 N 次拒绝重抽。
-         * 假设全部 N 次都拒绝则显式排除该状态，不能暗中返回错误的余数。
-         */
         private Offset nextInt(String prefix, String state, int bound) {
             if (bound <= 0 || bound > 4096) {
                 throw new IllegalArgumentException("invalid RNG bound");
@@ -261,20 +257,19 @@ public final class SymbolicRandomSpread {
                         + " " + bv(MULTIPLIER) + ") " + bv(11) + ")");
                 String bits = word(prefix + "_bits" + i,
                         "(bvlshr " + step + " " + bv(17) + ")");
+                String bits32 = "((_ extract 31 0) " + bits + ")";
                 String number = word(prefix + "_number" + i,
                         exactOneDraw
                         ? "(bvlshr (bvmul " + bits + " " + bv(bound) + ") " + bv(31) + ")"
-                        : "(bvurem " + bits + " " + bv(bound) + ")");
+                        : "((_ zero_extend 16) (bvurem " + bits32 + " " + bv32(bound) + "))");
                 steps.add(step);
                 results.add(number);
                 if (!exactOneDraw) {
                     accepts.add(flag(prefix + "_accept" + i,
-                            "(bvult " + bits + " " + bv(limit) + ")"));
+                            "(bvult " + bits32 + " " + bv32(limit) + ")"));
                 }
                 current = step;
             }
-            // 接受条件由调用方放入选中 Region 的合取项，
-            // 不再对每一个潜在 Region 无条件全局断言。
             String resolvedResult = results.getLast();
             String resolvedState = steps.getLast();
             for (int i = draws - 2; i >= 0; i--) {

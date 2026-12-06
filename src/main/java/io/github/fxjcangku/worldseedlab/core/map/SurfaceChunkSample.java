@@ -1,17 +1,18 @@
 package io.github.fxjcangku.worldseedlab.core.map;
 
+import io.github.fxjcangku.worldseedlab.core.BootstrapCheck;
 import io.github.fxjcangku.worldseedlab.core.generation.DimensionProfile;
 import java.time.Instant;
 import java.util.List;
 
-/** 一个已加载完整区块的逐方块原生地图色；不包含预测值或群系插值。 */
+/** 一个已加载完整区块的逐方块原生地图色 不包含预测值或群系插值 */
 public record SurfaceChunkSample(String worldFingerprint, String dimension, String clientVersion,
                                  int chunkX, int chunkZ, int minY, int maxYExclusive,
                                  List<Integer> heights, List<Integer> argb, Instant observedAt) {
     public SurfaceChunkSample {
         new DimensionProfile(worldFingerprint, dimension, clientVersion, minY, maxYExclusive,
                 minY, false, false, null, observedAt);
-        if (!clientVersion.equals("26.1.2") && !clientVersion.equals("26.2") && !clientVersion.equals("26.3")) {
+        if (!BootstrapCheck.supportsMinecraftVersion(clientVersion)) {
             throw new IllegalArgumentException("unsupported surface map game version");
         }
         heights = List.copyOf(heights);

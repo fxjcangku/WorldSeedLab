@@ -1,13 +1,13 @@
 package io.github.fxjcangku.worldseedlab.core.map;
 
+import io.github.fxjcangku.worldseedlab.core.BootstrapCheck;
 import io.github.fxjcangku.worldseedlab.core.evidence.EvidenceKind;
 import io.github.fxjcangku.worldseedlab.core.evidence.EvidenceOrigin;
 import io.github.fxjcangku.worldseedlab.core.evidence.EvidenceRecord;
 import io.github.fxjcangku.worldseedlab.core.generation.TerrainChunkSample;
-import io.github.fxjcangku.worldseedlab.core.probe.ChunkKey;
 import io.github.fxjcangku.worldseedlab.core.privacy.WorldFingerprint;
+import io.github.fxjcangku.worldseedlab.core.probe.ChunkKey;
 import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -21,17 +21,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 /**
- * 客户端已观测证据的紧凑地图索引。以区块为单位生成 gzip 小文件，
- * 写入临时文件完成后原子替换；崩溃时未完成临时文件不会被地图读取。
- *
- * <p>路径仅在现有 HMAC 世界 + 维度目录下，文件内容不包含服务器地址、种子。
- * 地图只加载视口需要的文件，不重读整个可能很大的 evidence.jsonl。
+ * 客户端已观测证据的紧凑地图索引 以区块为单位生成 gzip 小文件
+ * 写入临时文件完成后原子替换 崩溃时未完成临时文件不会被地图读取
  */
 public final class MapTileArchive {
     private static final int MAGIC = 0x57534C4D;
@@ -40,7 +36,6 @@ public final class MapTileArchive {
     private static final int HEIGHT = 2;
     private static final int MARKER = 3;
     private static final int SURFACE = 4;
-    // 极高自定义维度允许最多 1024 个垂直层 × 16 个水平 quart 样本。
     private static final int MAX_BIOME_SAMPLES = 16384;
     private static final int MAX_FILE = 256 * 1024;
     private static final Pattern RESOURCE_ID = Pattern.compile("[a-z0-9_.-]+:[a-z0-9_./-]+");
@@ -66,7 +61,7 @@ public final class MapTileArchive {
     }
 
     private static Path surfaceVersionRoot(Path root, String version) {
-        if (!"26.1.2".equals(version) && !"26.2".equals(version) && !"26.3".equals(version)) {
+        if (!BootstrapCheck.supportsMinecraftVersion(version)) {
             throw new IllegalArgumentException("unsupported surface map game version");
         }
         return root.resolve("surface").resolve(version);
@@ -77,7 +72,6 @@ public final class MapTileArchive {
                 .resolve("s." + chunkX + "." + chunkZ + ".wsl.gz");
     }
 
-    /** 同一地图归档内的新增图层进度，与旧 P1/P2 完成记录互不阻塞。 */
     public static Path surfaceCompletedJournal(Path root, String version) {
         return surfaceVersionRoot(root, version).resolve("completed-chunks.csv");
     }
@@ -101,7 +95,6 @@ public final class MapTileArchive {
         atomicWrite(surfacePath(root, sample.chunkX(), sample.chunkZ(), sample.clientVersion()), bytes);
     }
 
-    /** 同时校验版本与目录的 HMAC/维度身份，复制错作用域的瓦片不能显示。 */
     public static SurfaceChunkSample readSurface(Path root, int chunkX, int chunkZ, String version)
             throws IOException {
         Path path = surfacePath(root, chunkX, chunkZ, version);
@@ -230,7 +223,6 @@ public final class MapTileArchive {
             int[] h = new int[16];
             for (int i = 0; i < h.length; i++) {
                 h[i] = in.readInt();
-                // 与 TerrainChunkSample 的已支持维度范围一致；损坏整数不得涂成真实高山或海底。
                 if (h[i] < -4097 || h[i] > 8193) {
                     throw new IOException("invalid map height observation");
                 }
