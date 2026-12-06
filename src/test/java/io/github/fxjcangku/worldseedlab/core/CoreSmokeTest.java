@@ -20,7 +20,7 @@ public final class CoreSmokeTest {
     }
 
     public static void main(String[] args) throws Exception {
-        require(BootstrapCheck.inspect(25, "26.1.2").ok(), "26.1.2 must be supported");
+        require(!BootstrapCheck.inspect(25, "26.1.2").ok(), "26.1.2 must be rejected");
         require(BootstrapCheck.inspect(25, "26.2").ok(), "26.2 must be supported");
         require(!BootstrapCheck.inspect(21, "26.2").ok(), "Java 21 must be rejected");
         require(BootstrapCheck.inspect(25, "26.3").ok(), "26.3 must be supported");

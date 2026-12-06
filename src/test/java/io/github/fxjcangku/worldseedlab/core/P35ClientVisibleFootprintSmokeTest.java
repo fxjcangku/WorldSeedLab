@@ -9,8 +9,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * P3.5 纯Java正反例：客户端可见方块栅格完整性/材料指纹/外侧空气
- * 和来源隔离。这里是合成方块场景，绝非真实Minecraft客户端联机验收。
+ * P3.5 纯 Java 正反例 客户端可见方块栅格完整性 材料指纹 外侧空气和来源隔离
  */
 public final class P35ClientVisibleFootprintSmokeTest {
     private static final String WORLD = "a".repeat(64);
@@ -22,7 +21,7 @@ public final class P35ClientVisibleFootprintSmokeTest {
     private P35ClientVisibleFootprintSmokeTest() {}
 
     public static void main(String[] args) throws Exception {
-        for (var version : List.of("26.1.2", "26.2", "26.3")) {
+        for (var version : List.of("26.2", "26.3")) {
             var scope = new ClientVisibleDesertPyramidRaster.Scope(WORLD, version, DIM);
             var footprint = new StructureFootprintInverter.BlockBounds(-319,-511,-299,-491);
             byte[] cells = synthetic(footprint, Y, Y+31);
@@ -30,18 +29,17 @@ public final class P35ClientVisibleFootprintSmokeTest {
                     scope, footprint, Y, Y+31, cells);
             var accepted = raster.audit();
             check(accepted.completeVisiblePerimeter(),
-                    "完整四侧露天墙体与纹饰必须通过合成轮廓自检: "+accepted.reason());
+                    "完整四侧露天墙体与纹饰必须通过合成轮廓自检 "+accepted.reason());
             check(accepted.westEdge()==21 && accepted.eastEdge()==21
                     && accepted.northEdge()==21 && accepted.southEdge()==21,
-                    "每边应有21格被实际读取的可见边界");
+                    "每边应有 21 格被实际读取的可见边界");
             var calibration = StructureFootprintInverter.Calibration.fromControlled(
                     "control_2731",version,DIM,SET,STRUCTURE,"north",
                     footprint,-20,-32,0);
             var inferred = raster.inferCalibratedHypotheses(List.of(calibration));
             check(inferred.possibleChunkCount()==1 && inferred.alternatives().equals(
                     List.of(new ChunkBounds(-20,-32,-20,-32))),
-                    "客户端足迹->P2.9必须得到离散的正确负坐标");
-            // 授权框比真实建筑四边各多4格：起点不能再由玩家对角框推定。
+                    "客户端足迹必须得到离散的正确负坐标");
             var paddedRoi = new StructureFootprintInverter.BlockBounds(
                     footprint.minX()-4,footprint.minZ()-4,
                     footprint.maxX()+4,footprint.maxZ()+4);
@@ -50,10 +48,10 @@ public final class P35ClientVisibleFootprintSmokeTest {
             check(padded.audit().completeVisiblePerimeter()
                             && padded.audit().matchedFootprints()==1
                             && padded.discoveredFootprint().equals(footprint),
-                    "29x29已授权范围必须从可见BlockState中发现唯一真实21x21边界");
+                    "29x29 已授权范围必须从可见 BlockState 中发现唯一真实 21x21 边界");
             check(padded.inferCalibratedHypotheses(List.of(calibration))
                             .alternatives().equals(inferred.alternatives()),
-                    "扩大玩家手动ROI不能改变从可见建筑推导的精确起点");
+                    "扩大玩家手动 ROI 不能改变从可见建筑推导的精确起点");
             var blank = new ClientVisibleDesertPyramidRaster(
                     scope,paddedRoi,Y,Y+31,new byte[padded.rasterSize()]);
             check(!blank.audit().completeVisiblePerimeter()
@@ -65,9 +63,9 @@ public final class P35ClientVisibleFootprintSmokeTest {
                     -20,-32,0);
             var many = raster.inferCalibratedHypotheses(List.of(calibration,alternative));
             check(many.possibleChunkCount()==2 && many.envelopeContainsFalsePositions(),
-                    "两个朝向产生稀疏起点并集，不能把包络缺口变成合法起点");
+                    "两个朝向产生稀疏起点并集 不能把包络缺口变成合法起点");
             check(many.alternatives().stream().noneMatch(c -> c.contains(-18,-32)),
-                    "包络中间空白位置不能获得StructureStart资格");
+                    "包络中间空白位置不能获得 StructureStart 资格");
 
             Path archive = Files.createTempFile("wsl-p35-client-", ".properties");
             try {
@@ -79,7 +77,7 @@ public final class P35ClientVisibleFootprintSmokeTest {
                         "本地原始 CLIENT_OBSERVED 栅格往返读取不一致");
                 check(!raster.encode().contains("StructureStart")
                                 && !raster.encode().contains("seed="),
-                        "客户端取证不能伪造服务端生成起点与Seed");
+                        "客户端取证不能伪造服务端生成起点与 Seed");
                 Files.writeString(archive,raster.encode().replace(
                         "origin=CLIENT_OBSERVED_BLOCK_STATES",
                         "origin=CONTROL_WORLD_OBSERVED"));
@@ -93,8 +91,6 @@ public final class P35ClientVisibleFootprintSmokeTest {
                 Files.deleteIfExists(archive);
             }
 
-            // 真实服务器沙漠地层与神殿底部同高贴合：在四面外环的底层
-            // 放非建筑方块，但高处仍能观测到空气，应保留真实完整边界。
             byte[] exteriorSand = cells.clone();
             for(int z=footprint.minZ();z<=footprint.maxZ();z++) {
                 exteriorSand[ClientVisibleDesertPyramidRaster.index(
@@ -117,7 +113,6 @@ public final class P35ClientVisibleFootprintSmokeTest {
             check(partlySand.audit().completeVisiblePerimeter()
                             && partlySand.audit().westEdge()==21,
                     "真实沙地同高度遮住建筑地基不能误判完整露天轮廓缺失");
-            // 受控完整外轮廓不能容忍缺少一列；即使20/21仍必须失败关闭。
             byte[] singleBrokenCell = cells.clone();
             singleBrokenCell[ClientVisibleDesertPyramidRaster.index(
                     footprint.minX(),Y,footprint.minZ()+2,footprint,Y,Y+31)]
@@ -125,9 +120,9 @@ public final class P35ClientVisibleFootprintSmokeTest {
             var oneBroken = new ClientVisibleDesertPyramidRaster(
                     scope,footprint,Y,Y+31,singleBrokenCell);
             check(!oneBroken.audit().completeVisiblePerimeter(),
-                    "单列边沿缺损20/21不满足完整轮廓，必须失败关闭");
+                    "单列边沿缺损 20 比 21 不满足完整轮廓 必须失败关闭");
             expectReject(() -> oneBroken.inferCalibratedHypotheses(List.of(calibration)),
-                    "单列损坏不得产生低48几何约束");
+                    "单列损坏不得产生低 48 几何约束");
             byte[] missingEast = cells.clone();
             for (int z=footprint.minZ(); z<=footprint.maxZ();z++) {
                 for (int y=Y;y<=Y+31;y++) {
@@ -169,11 +164,12 @@ public final class P35ClientVisibleFootprintSmokeTest {
                             == ClientVisibleDesertPyramidRaster.OTHER,
                     "矿物及假矿不应当做沙漠神殿图案");
             expectReject(() -> new ClientVisibleDesertPyramidRaster.Scope(
+                    WORLD,"26.1.2",DIM),"已停用版本取证不准跨版复用");
+            expectReject(() -> new ClientVisibleDesertPyramidRaster.Scope(
                     WORLD,"1.21.11",DIM),"旧版本取证不准跨版复用");
-            System.out.println("P3.5 offline raster provenance, perimeter, occlusion, archive, "
-                    + "negative chunk and P2.9 alternatives PASS: "+version);
+            System.out.println("P3.5 offline raster provenance and perimeter PASS "+version);
         }
-        System.out.println("注意：上述是合成BlockState夹具，必须单独执行真实runClient联机验收");
+        System.out.println("注意 上述是合成 BlockState 夹具 必须单独执行真实 runClient 联机验收");
     }
 
     private static byte[] synthetic(

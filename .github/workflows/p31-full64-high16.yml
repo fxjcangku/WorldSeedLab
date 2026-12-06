@@ -33,7 +33,7 @@ jobs:
       fail-fast: false
       max-parallel: 12
       matrix:
-        minecraft: ['26.1.2', '26.2', '26.3']
+        minecraft: ['26.2', '26.3']
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - name: Checkout original WorldSeedLab source
@@ -67,7 +67,7 @@ jobs:
           retention-days: 7
 
   aggregate:
-    name: Independently audit 48 shards across three versions
+    name: Independently audit 32 shards across two versions
     runs-on: ubuntu-latest
     timeout-minutes: 8
     needs: real-high16-shard

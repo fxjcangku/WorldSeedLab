@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        minecraft: ['26.1.2', '26.2', '26.3']
+        minecraft: ['26.2', '26.3']
     steps:
       - uses: actions/checkout@v4
       - name: Install Java 25

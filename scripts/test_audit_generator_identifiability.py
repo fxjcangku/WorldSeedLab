@@ -85,8 +85,8 @@ class P42AuditTests(unittest.TestCase):
         self.assertEqual(r["identifiability"]["low48"],"NOT_DERIVED")
         self.assertNotIn(HASH,json.dumps(r))
 
-    def test_three_versions_preserve_tri_source_scope_and_reject_mixed_version(self):
-        for version in ("26.1.2", "26.2", "26.3"):
+    def test_supported_versions_preserve_tri_source_scope_and_reject_mixed_version(self):
+        for version in ("26.2", "26.3"):
             with self.subTest(version=version):
                 p1 = [biome(2 + 2048 * i, 2, version=version) for i in range(5)]
                 p2 = [terrain(128 * i, 0, version=version) for i in range(5)]
@@ -99,6 +99,14 @@ class P42AuditTests(unittest.TestCase):
                 write_evidence(self.input, p1, p2, p22)
                 with self.assertRaises(EvidenceRejected):
                     self.inspect()
+        write_evidence(
+            self.input,
+            [biome(2 + 2048 * i, 2, version="26.1.2") for i in range(5)],
+            [terrain(128 * i, 0, version="26.1.2") for i in range(5)],
+            [strata(0, 0, version="26.1.2")],
+        )
+        with self.assertRaises(EvidenceRejected):
+            self.inspect()
 
     def test_duplicate_identical_is_not_second_constraint(self):
         write_evidence(self.input,p1=[biome(2,2),biome(2,2),biome(2050,2050)])

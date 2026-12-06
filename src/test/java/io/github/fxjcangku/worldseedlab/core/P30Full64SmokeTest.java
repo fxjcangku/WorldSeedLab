@@ -14,11 +14,7 @@ import java.util.List;
 import java.util.ArrayList;
 
 /**
- * P3.0 完整64位候选空间、符号位、精确恢复游标和证据隔离测试。
- *
- * <p>当前离线 oracle 使用 Mojang 真实 XoroshiroRandomSource 数学，但把随机输出
- * 人工转换成测试 ID，绝非 Minecraft 实际生物群系生成；只能验证“高16位
- * 加独立证据筛选”引擎，不能据此宣布恢复真实服务器的完整 Seed。
+ * P3.0 完整 64 位候选空间 符号位 精确恢复游标和证据隔离测试
  */
 public final class P30Full64SmokeTest {
     private static final long CONTROL_FULL64 = 0xBEEF000000000AABL;
@@ -44,13 +40,15 @@ public final class P30Full64SmokeTest {
                 "reject more than 16 high bits");
         expectFail(() -> Full64BiomeCandidateSearch.compose(1L << 48, 0),
                 "reject extra low48 high bits");
+        expectFail(() -> new Scope(WORLD, "26.1.2", "minecraft:overworld", PROFILE),
+                "retired 26.1.2 must be rejected");
 
         var spec = new RandomSpreadSpec("minecraft:desert_pyramids", 32, 8,
                 RandomSpreadSpec.Distribution.LINEAR, 14357617);
         var reference = RandomSpreadMath.potentialChunk(CONTROL_FULL64, -121, 52, spec);
         check(reference.equals(RandomSpreadMath.potentialChunk(CONTROL_LOW48, -121, 52, spec)),
                 "structure placement alone provably cannot distinguish high16");
-        for (String version : new String[] {"26.1.2", "26.2", "26.3"}) {
+        for (String version : new String[] {"26.2", "26.3"}) {
             Scope scope = new Scope(WORLD, version, "minecraft:overworld", PROFILE);
             var model = new ControlRngModel(scope);
             List<BiomeSample> data = data(scope, CONTROL_FULL64);
@@ -118,7 +116,7 @@ public final class P30Full64SmokeTest {
             duplicate.set(3, data.getFirst());
             expectFail(() -> Full64BiomeCandidateSearch.search(
                     low, duplicate, model, full, () -> false),
-                    "duplicate FIT/HOLDOUT sample cannot count as independent");
+                    "duplicate FIT and HOLDOUT sample cannot count as independent");
             var mixed = new ArrayList<>(data);
             BiomeSample sample = mixed.getLast();
             mixed.set(3, new BiomeSample(
@@ -147,11 +145,9 @@ public final class P30Full64SmokeTest {
             check(shortBudget.completion()
                             == Full64BiomeCandidateSearch.Completion.EVALUATION_BUDGET
                             && shortBudget.nextIndex() == 17,
-                    "time/CPU budget must return exact progress");
+                    "time or CPU budget must return exact progress");
         }
-        System.out.println("WorldSeedLab P3.0 full64 HIGH16 domain, Mojang Xoroshiro control,"
-                + " scope isolation, cancellation and exact resume passed. "
-                + "CONTROL ONLY; real biome model and remote 64bit seed not yet verified.");
+        System.out.println("WorldSeedLab P3.0 full64 HIGH16 domain Mojang Xoroshiro control passed");
     }
 
     static List<BiomeSample> data(Scope scope, long seed) {
@@ -169,8 +165,6 @@ public final class P30Full64SmokeTest {
     static String pseudoBiome(long seed, int x, int y, int z) {
         long salt = ((long) x * 341873128712L)
                 ^ ((long) z * 132897987541L) ^ ((long) y * 0x9E3779B97F4A7C15L);
-        // 这是 Mojang 原生的 XoroshiroRandomSource，不是实际生物群系气候噪声。
-        // 测试标签是人为指定的类别，不允许上传为真实客户端观测数据。
         int value = new XoroshiroRandomSource(seed ^ salt).nextInt(1 << 20);
         return "worldseedlab:control_" + value;
     }

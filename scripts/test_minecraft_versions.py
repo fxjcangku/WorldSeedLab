@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""三版本离线入口与原版jar启动路由测试，不启动游戏、不伪造FULL真值。"""
+"""双版本离线入口与原版 jar 启动路由测试 不启动游戏 不伪造 FULL 真值"""
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 
+from build_singleplayer_3dim_test_datapack import build_datapack
 from minecraft_versions import SUPPORTED_MINECRAFT_VERSIONS
 from run_known_seed_server import ROOT, controlled_server_command
 from run_p34_custom_worldgen import DATAPACK_NAME, install_modified_salt_pack
@@ -21,9 +23,9 @@ class TargetVersionRoutingTest(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def test_targets_and_default_loom_commands_preserve_all_three_versions(self):
-        self.assertEqual(SUPPORTED_MINECRAFT_VERSIONS, ("26.1.2", "26.2", "26.3"))
-        for version in ("26.1.2", "26.2", "26.3"):
+    def test_targets_and_default_loom_commands_preserve_supported_versions(self):
+        self.assertEqual(SUPPORTED_MINECRAFT_VERSIONS, ("26.2", "26.3"))
+        for version in ("26.2", "26.3"):
             with self.subTest(version=version):
                 command, cwd = controlled_server_command(version, self.rundir)
                 self.assertEqual(cwd, ROOT)
@@ -33,7 +35,6 @@ class TargetVersionRoutingTest(unittest.TestCase):
         self.assertFalse(self.rundir.exists(), "仅组装命令不创建世界")
 
     def test_explicit_vanilla_jar_uses_java_home_and_controlled_run_directory(self):
-        # 空文件仅用于不执行的路由测试；实际校准下载由官方SHA独立验证。
         jar = self.root / "controlled-server.jar"
         jar.write_bytes(b"ROUTING_TEST_ONLY")
         java = self.root / "java25" / "bin" / ("java.exe" if os.name == "nt" else "java")
@@ -69,12 +70,13 @@ class TargetVersionRoutingTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     controlled_server_command("26.3", self.rundir, jar)
                 forbidden.assert_not_called()
-        with self.assertRaises(ValueError):
-            controlled_server_command("26.4", self.rundir, ordinary)
+        for unsupported in ("26.1.2", "26.4"):
+            with self.subTest(unsupported=unsupported), self.assertRaises(ValueError):
+                controlled_server_command(unsupported, self.rundir, ordinary)
         self.assertFalse(self.rundir.exists())
 
     def test_modified_salt_pack_uses_each_official_target_format(self):
-        expected = {"26.1.2": [101, 1], "26.2": [107, 1], "26.3": [121, 0]}
+        expected = {"26.2": [107, 1], "26.3": [121, 0]}
         for version, pack_format in expected.items():
             with self.subTest(version=version):
                 world = self.root / version
@@ -88,6 +90,23 @@ class TargetVersionRoutingTest(unittest.TestCase):
                 self.assertEqual(structures["placement"]["salt"], 14357844)
                 with self.assertRaises(FileExistsError):
                     install_modified_salt_pack(world, version)
+        with self.assertRaises(KeyError):
+            install_modified_salt_pack(self.root / "26.1.2", "26.1.2")
+
+    def test_singleplayer_pack_uses_controlled_vanilla_structure_set(self):
+        archive = self.root / "testpack.zip"
+        build_datapack(archive)
+        with zipfile.ZipFile(archive) as zf:
+            pack = json.loads(zf.read("pack.mcmeta"))["pack"]
+            self.assertEqual(pack["supported_formats"], [61, 81])
+            self.assertEqual(pack["min_format"], [61, 0])
+            self.assertEqual(pack["max_format"], [121, 0])
+            placement = json.loads(zf.read(
+                "data/minecraft/worldgen/structure_set/desert_pyramids.json"
+            ))["placement"]
+        self.assertEqual(placement["spacing"], 28)
+        self.assertEqual(placement["separation"], 8)
+        self.assertEqual(placement["salt"], 81234567)
 
 
 if __name__ == "__main__":

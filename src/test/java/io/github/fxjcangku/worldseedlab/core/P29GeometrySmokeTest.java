@@ -14,10 +14,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * P2.9 正反例：结构轮廓只能经显式受控校准得到离散候选起点，
- * 保留不同朝向的空白缺口，不能自动从 P2.6 材料指纹得出真起点。
- *
- * <p>这里的起点与完整外边界来自合成夹具，并非真实世界生成的 StructureStart。
+ * P2.9 正反例 结构轮廓只能经显式受控校准得到离散候选起点
+ * 保留不同朝向的空白缺口 不能自动从 P2.6 材料指纹得出真起点
  */
 public final class P29GeometrySmokeTest {
     static final long SEED = 2731L;
@@ -35,7 +33,7 @@ public final class P29GeometrySmokeTest {
     private P29GeometrySmokeTest() {}
 
     public static void main(String[] args) throws Exception {
-        for (String version : new String[] {"26.1.2", "26.2", "26.3"}) {
+        for (String version : new String[] {"26.2", "26.3"}) {
             String manifest = syntheticManifest(version, 4096);
             var input = parse(manifest);
             check(input.constraints().size() == 5, "expected 3 FIT and 2 HOLDOUT");
@@ -60,11 +58,11 @@ public final class P29GeometrySmokeTest {
             check(result.candidates().stream().anyMatch(candidate ->
                     candidate.seedLow48() == SEED
                             && candidate.passedHoldoutConstraints() == 2),
-                    "Java verifier lost known seed across geometry FIT/HOLDOUT");
+                    "Java verifier lost known seed across geometry FIT and HOLDOUT");
             var smt = SymbolicRandomSpread.generate(input,
                     SymbolicRandomSpread.Options.DEFAULT, List.of());
             check(smt.fitCount() == 3 && smt.independentHoldouts() == 2,
-                    "geometry FIT/HOLDOUT split is still independent");
+                    "geometry FIT and HOLDOUT split is still independent");
             check(smt.smtLib2().contains("(or "),
                     "non-contiguous alternatives must become SMT disjunctions");
 
@@ -100,7 +98,6 @@ public final class P29GeometrySmokeTest {
                     "bound calibration count and parser input");
         }
 
-        // 校验 floorDiv/ceilDiv 的负坐标，保留精确起点。
         var calibration = StructureFootprintInverter.Calibration.fromControlled(
                 "control_negative", "26.2", DIMENSION, SET_ID, STRUCTURE_ID, "north",
                 footprint(-20, -31, OFFSET), -20, -31, 0);
@@ -113,7 +110,6 @@ public final class P29GeometrySmokeTest {
                 List.of(new ChunkBounds(-17, -29, -17, -29))),
                 "negative chunk positions must invert exactly");
 
-        // 外包范围可能包含预测区块，但区块不在任何朝向候选中，不得误报。
         StartPlacementConstraint first = parse(syntheticManifest("26.2", 4096))
                 .constraints().getFirst();
         int gapX = first.possibleStartChunks().minX() + 2;
@@ -137,7 +133,6 @@ public final class P29GeometrySmokeTest {
         check(witnessedEnvelopeFalsePositive,
                 "fixture must actually contain a negative seed landing in the display-only gap");
 
-        // 非二幂 nextInt 的接受条件应保护选中的 Region，而非强制所有候选朝向。
         var nonPower = new RandomSpreadSpec(SET_ID, 32, 8,
                 RandomSpreadSpec.Distribution.TRIANGULAR, -91);
         var symbolicNonPower = SymbolicRandomSpread.generate(
@@ -152,7 +147,7 @@ public final class P29GeometrySmokeTest {
                 "unselected region rejection guards must not become unconditional assertions");
 
         checkFailureForUnsupportedScope();
-        System.out.println("WorldSeedLab P2.9 geometry alternatives and offline parsing passed.");
+        System.out.println("WorldSeedLab P2.9 geometry alternatives and offline parsing passed");
     }
 
     static String syntheticManifest(String version, long endExclusive) {
@@ -249,11 +244,15 @@ public final class P29GeometrySmokeTest {
     }
 
     private static void checkFailureForUnsupportedScope() {
-        for (String source : List.of("26.1.2", "26.2", "26.3")) {
+        expectFail(() -> StructureFootprintInverter.Calibration.fromControlled(
+                "controlled", "26.1.2", DIMENSION, SET_ID, STRUCTURE_ID, "north",
+                footprint(2, 3, OFFSET), 2, 3, 0),
+                "retired 26.1.2 calibration must be rejected");
+        for (String source : List.of("26.2", "26.3")) {
             var calibration = StructureFootprintInverter.Calibration.fromControlled(
                     "controlled", source, DIMENSION, SET_ID, STRUCTURE_ID, "north",
                     footprint(2, 3, OFFSET), 2, 3, 0);
-            for (String version : List.of("26.1.2", "26.2", "26.3")) {
+            for (String version : List.of("26.2", "26.3")) {
                 if (source.equals(version)) continue;
                 var target = new StructureFootprintInverter.ObservedFootprint(
                         WORLD, version, DIMENSION, SET_ID, STRUCTURE_ID,

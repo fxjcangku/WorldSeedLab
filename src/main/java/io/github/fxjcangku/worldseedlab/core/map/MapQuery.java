@@ -1,15 +1,26 @@
 package io.github.fxjcangku.worldseedlab.core.map;
 
+import io.github.fxjcangku.worldseedlab.core.BootstrapCheck;
 import java.util.Objects;
 
 /**
- * 指定窗口大小、世界中心和层类型。横向每个地图格点是实际 4×4 方块群系采样。
- * 不把视野以外或从未采样到的区域当作已知。
+ * 指定窗口大小 世界中心和层类型 横向每个地图格点是实际 4x4 方块群系采样
+ * 不把视野以外或从未采样到的区域当作已知
  */
 public record MapQuery(int centerX, int centerZ, int widthCells, int heightCells,
-                       MapLayer layer, int targetY) {
+                       MapLayer layer, int targetY, String clientVersion) {
+    /** 旧群系或高度查询兼容入口 逐方块地表查询必须显式提供游戏版本 */
+    public MapQuery(int centerX, int centerZ, int widthCells, int heightCells,
+                    MapLayer layer, int targetY) {
+        this(centerX, centerZ, widthCells, heightCells, layer, targetY, "");
+    }
+
     public MapQuery {
         Objects.requireNonNull(layer);
+        Objects.requireNonNull(clientVersion);
+        if (!clientVersion.isEmpty() && !BootstrapCheck.supportsMinecraftVersion(clientVersion)) {
+            throw new IllegalArgumentException("unsupported map game version");
+        }
         if (widthCells < 1 || widthCells > 128
                 || heightCells < 1 || heightCells > 96) {
             throw new IllegalArgumentException("map viewport out of safe bounds");
@@ -39,15 +50,15 @@ public record MapQuery(int centerX, int centerZ, int widthCells, int heightCells
 
     public MapQuery moved(int dxBlocks, int dzBlocks) {
         return new MapQuery(centerX + dxBlocks, centerZ + dzBlocks,
-                widthCells, heightCells, layer, targetY);
+                widthCells, heightCells, layer, targetY, clientVersion);
     }
 
     public MapQuery withLayer(MapLayer next) {
-        return new MapQuery(centerX, centerZ, widthCells, heightCells, next, targetY);
+        return new MapQuery(centerX, centerZ, widthCells, heightCells, next, targetY, clientVersion);
     }
 
     public MapQuery withY(int nextY) {
         return new MapQuery(centerX, centerZ, widthCells, heightCells,
-                layer, Math.max(-4096, Math.min(8192, nextY)));
+                layer, Math.max(-4096, Math.min(8192, nextY)), clientVersion);
     }
 }

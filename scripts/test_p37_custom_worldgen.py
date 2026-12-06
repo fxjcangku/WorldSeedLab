@@ -145,8 +145,8 @@ class P37AuditTest(unittest.TestCase):
         with self.assertRaisesRegex(EvidenceRejected, "跨世界"):
             verify_zip(self.path)
 
-    def test_three_version_replay_accepts_only_one_version_per_archive(self):
-        for version in ("26.1.2", "26.2", "26.3"):
+    def test_dual_version_replay_accepts_only_one_version_per_archive(self):
+        for version in ("26.2", "26.3"):
             with self.subTest(version=version):
                 rows = self.controlled()
                 for records in rows.values():
@@ -159,6 +159,13 @@ class P37AuditTest(unittest.TestCase):
                 build_zip(self.path, rows)
                 with self.assertRaisesRegex(EvidenceRejected, "跨世界"):
                     verify_zip(self.path)
+        retired_rows = self.controlled()
+        for records in retired_rows.values():
+            for record in records:
+                record["client_version"] = "26.1.2"
+        build_zip(self.path, retired_rows)
+        with self.assertRaises(EvidenceRejected):
+            verify_zip(self.path)
 
     def test_zip_folder_hash_must_match_record_scope(self):
         rows = self.controlled()
