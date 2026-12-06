@@ -35,8 +35,7 @@ def install_modified_salt_pack(world: Path, version: str) -> None:
     与目标Minecraft的数据包版本精确匹配。随后须由游戏自己确认启用，
     最终还要用真实已生成StructureStart的偏移核对，不能仅信任此文件。
     """
-    # 26.3来自Mojang官方server.jar及内嵌server-26.3.jar的version.json，未沿用26.2。
-    formats = {"26.1.2": [101, 1], "26.2": [107, 1], "26.3": [121, 0]}
+    formats = {"26.2": [107, 1], "26.3": [121, 0]}
     pack_version = formats[version]
     target = world / "datapacks" / DATAPACK_NAME
     location = target / "data" / "minecraft" / "worldgen" / "structure_set"
@@ -120,9 +119,6 @@ def main(argv=None):
         raise RuntimeError("显式隔离运行目录必须为空，拒绝覆盖已有客户端/服务端配置或存档")
     root.mkdir(parents=True, exist_ok=True)
 
-    # 使用真实Loom RunConfigSettings.runDir(String)只改本次server运行配置。
-    # 路径通过JVM属性传入固定脚本，避免空格、引号或Windows盘符被当作Groovy代码。
-    # 临时脚本生命周期覆盖整个服务端进程，退出后清理，不修改仓库build.gradle。
     with tempfile.TemporaryDirectory(prefix="worldseedlab-p34-init-") as temporary:
         init_script = Path(temporary) / "isolated-server.gradle"
         init_script.write_text(

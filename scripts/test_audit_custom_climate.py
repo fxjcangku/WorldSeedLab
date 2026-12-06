@@ -65,8 +65,8 @@ class TestP40(unittest.TestCase):
         self.assertEqual(text.count(",FIT"), 3)
         self.assertEqual(text.count(",HOLDOUT"), 2)
 
-    def test_three_version_custom_samples_remain_isolated(self):
-        for version in ("26.1.2", "26.2", "26.3"):
+    def test_dual_version_custom_samples_remain_isolated(self):
+        for version in ("26.2", "26.3"):
             with self.subTest(version=version):
                 build_zip(self.archive, [dict(row(*point), client_version=version)
                                          for point in POINTS])
@@ -82,6 +82,11 @@ class TestP40(unittest.TestCase):
                                 sample_evidence(data, other)
                 finally:
                     data.close()
+        build_zip(self.archive, [dict(row(*point), client_version="26.1.2")
+                                 for point in POINTS])
+        with contextlib.closing(Dataset(self.archive)) as retired_data:
+            with self.assertRaises(EvidenceRejected):
+                sample_evidence(retired_data, "26.2")
 
     def test_unknown_no_seed_output(self):
         output = io.StringIO()

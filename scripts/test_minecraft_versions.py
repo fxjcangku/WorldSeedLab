@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""三版本离线入口与原版jar启动路由测试，不启动游戏、不伪造FULL真值。"""
+"""双版本离线入口与原版 jar 启动路由测试 不启动游戏 不伪造 FULL 真值"""
 import json
 import os
 from pathlib import Path
@@ -21,9 +21,9 @@ class TargetVersionRoutingTest(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def test_targets_and_default_loom_commands_preserve_all_three_versions(self):
-        self.assertEqual(SUPPORTED_MINECRAFT_VERSIONS, ("26.1.2", "26.2", "26.3"))
-        for version in ("26.1.2", "26.2", "26.3"):
+    def test_targets_and_default_loom_commands_preserve_supported_versions(self):
+        self.assertEqual(SUPPORTED_MINECRAFT_VERSIONS, ("26.2", "26.3"))
+        for version in ("26.2", "26.3"):
             with self.subTest(version=version):
                 command, cwd = controlled_server_command(version, self.rundir)
                 self.assertEqual(cwd, ROOT)
@@ -33,7 +33,6 @@ class TargetVersionRoutingTest(unittest.TestCase):
         self.assertFalse(self.rundir.exists(), "仅组装命令不创建世界")
 
     def test_explicit_vanilla_jar_uses_java_home_and_controlled_run_directory(self):
-        # 空文件仅用于不执行的路由测试；实际校准下载由官方SHA独立验证。
         jar = self.root / "controlled-server.jar"
         jar.write_bytes(b"ROUTING_TEST_ONLY")
         java = self.root / "java25" / "bin" / ("java.exe" if os.name == "nt" else "java")
@@ -69,12 +68,13 @@ class TargetVersionRoutingTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     controlled_server_command("26.3", self.rundir, jar)
                 forbidden.assert_not_called()
-        with self.assertRaises(ValueError):
-            controlled_server_command("26.4", self.rundir, ordinary)
+        for unsupported in ("26.1.2", "26.4"):
+            with self.subTest(unsupported=unsupported), self.assertRaises(ValueError):
+                controlled_server_command(unsupported, self.rundir, ordinary)
         self.assertFalse(self.rundir.exists())
 
     def test_modified_salt_pack_uses_each_official_target_format(self):
-        expected = {"26.1.2": [101, 1], "26.2": [107, 1], "26.3": [121, 0]}
+        expected = {"26.2": [107, 1], "26.3": [121, 0]}
         for version, pack_format in expected.items():
             with self.subTest(version=version):
                 world = self.root / version
@@ -88,6 +88,8 @@ class TargetVersionRoutingTest(unittest.TestCase):
                 self.assertEqual(structures["placement"]["salt"], 14357844)
                 with self.assertRaises(FileExistsError):
                     install_modified_salt_pack(world, version)
+        with self.assertRaises(KeyError):
+            install_modified_salt_pack(self.root / "26.1.2", "26.1.2")
 
 
 if __name__ == "__main__":

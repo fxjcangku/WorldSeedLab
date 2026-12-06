@@ -1,37 +1,65 @@
 #!/usr/bin/env python3
 """
 WorldSeedLab Self-Developed Algorithmic Enhancement Suite (P46 Research Engine)
-===============================================================================
-Strictly adheres to WorldSeedLab engineering & privacy invariants (开发习惯.md / AGENTS.md):
-- Zero server privilege: operates purely on client-observable structure/biome/terrain evidence.
-- Strict FIT / HOLDOUT separation & exact LegacyLcg48 forward verification.
-- Fail-Closed semantics: never conflates zero-rejection fast-path emptiness with absolute UNSAT,
-  and never claims generatorVerified or complete64Recovered from conditional audits.
-- Zero external solver requirement: solves full 48-bit RandomSpread seeds algebraically via
-  2-adic Hensel Bit-Lifting + Chinese Remainder Theorem (CRT) + Anchor Affine Inverse Stride,
-  while also supporting CRT-strength-reduced SMT-LIB2 export for Z3.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import enum
 import math
 import time
-from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-import numpy as np
-
-# ---------------------------------------------------------------------------
-# 0. Exact Minecraft LegacyLcg48 & RandomSpread Forward Reference
-# ---------------------------------------------------------------------------
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 LCG_MASK: int = (1 << 48) - 1
 LCG_MULT: int = 0x5DEECE66D
 LCG_ADD: int = 0xB
 REGION_X_MULT: int = 341873128712
 REGION_Z_MULT: int = 132897987541
+
+
+class PureGrid3D:
+    """Pure-Python 3D uint8 voxel grid fallback when numpy is unavailable."""
+
+    def __init__(self, shape: Tuple[int, int, int]) -> None:
+        self.ndim = 3
+        self.shape = shape
+        w, d, h = shape
+        self._data = [[[0] * h for _ in range(d)] for _ in range(w)]
+
+    @staticmethod
+    def _indices(key: Any, length: int) -> range:
+        if isinstance(key, slice):
+            start, stop, step = key.indices(length)
+            return range(start, stop, step)
+        idx = int(key)
+        if idx < 0:
+            idx += length
+        return range(idx, idx + 1)
+
+    def __setitem__(self, key: Tuple[Any, Any, Any], value: int) -> None:
+        rx = self._indices(key[0], self.shape[0])
+        rz = self._indices(key[1], self.shape[1])
+        ry = self._indices(key[2], self.shape[2])
+        val = int(value)
+        data = self._data
+        for x in rx:
+            plane = data[x]
+            for z in rz:
+                col = plane[z]
+                for y in ry:
+                    col[y] = val
+
+
+def zeros_grid_3d(shape: Tuple[int, int, int]) -> Any:
+    if np is not None:
+        return np.zeros(shape, dtype=np.uint8)
+    return PureGrid3D(shape)
 
 
 @dataclass(frozen=True)
@@ -51,7 +79,6 @@ class RandomSpreadSpec:
 
 
 class LegacyLcg48:
-    """Bit-exact replica of io.github.fxjcangku.worldseedlab.core.solver.LegacyLcg48."""
 
     __slots__ = ("state",)
 
@@ -73,7 +100,6 @@ class LegacyLcg48:
         while True:
             bits = self.next_bits(31)
             result = bits % bound
-            # Exact Java 32-bit signed overflow check: bits - result + mask < 0
             if bits - result + mask < (1 << 31):
                 return result
 
@@ -94,11 +120,6 @@ def potential_chunk(world_seed: int, region_x: int, region_z: int, spec: RandomS
     dx, dz = potential_offset(world_seed, region_x, region_z, spec)
     return region_x * spec.spacing + dx, region_z * spec.spacing + dz
 
-
-# ---------------------------------------------------------------------------
-# 1. Enhancement #1: HenselCrtLow48Solver
-#    (2-adic Hensel Bit-Lifting + CRT + Anchor Affine Inverse Stride)
-# ---------------------------------------------------------------------------
 
 class SplitRole(enum.Enum):
     FIT = "FIT"
@@ -150,7 +171,6 @@ class HenselSolveReport:
 
 
 def _v2_and_odd_part(n: int) -> Tuple[int, int]:
-    """Decompose n = (2**v) * m with m odd."""
     v = 0
     while (n & 1) == 0:
         n >>= 1
@@ -159,20 +179,11 @@ def _v2_and_odd_part(n: int) -> Tuple[int, int]:
 
 
 class HenselCrtLow48Solver:
-    """
-    Self-developed 2-adic Hensel Bit-Lifting + Anchor-Region Affine Inverse Stride solver.
-    Eliminates external Z3 requirement for bounded/full 48-bit RandomSpread structure seed inversion,
-    and also exports CRT-strength-reduced SMT-LIB2 scripts when hybrid Z3 verification is desired.
-    """
 
-    # Discovered Parasitic Lattice Vector for bound=24 (Desert Pyramid / Outpost / Igloo / Temple / Hut):
-    # 747 * 2^35 = 0x175800000000 satisfies (0x5DEECE66D * 747) mod 8192 = 15 (0 mod 3, 0.18% wrap)
-    # and (0x5DEECE66D^2 * 747) mod 8192 = 99 (0 mod 3, 1.21% wrap), generating near-invariant 48-bit twins!
     PARASITIC_DELTA_BOUND24: int = 0x175800000000
 
     @staticmethod
     def enumerate_bound24_parasitic_twins(seed48: int) -> List[int]:
-        """Enumerates the 1D cyclic subgroup orbit {seed48 + m * 0x175800000000 mod 2^48} for m in -8..8."""
         return sorted({(seed48 + m * HenselCrtLow48Solver.PARASITIC_DELTA_BOUND24) & LCG_MASK for m in range(-8, 9)})
 
     @staticmethod
@@ -180,13 +191,6 @@ class HenselCrtLow48Solver:
         specs: Dict[str, RandomSpreadSpec],
         fit_constraints: Sequence[PlacementConstraint],
     ) -> Tuple[float, int, float]:
-        """
-        2-adic Subgroup Entropy Trapping Theorem (WorldSeedLab P46):
-        For non-power-of-2 bounds B_i = 2^{v_i} * m_i, the 2-adic modular information (2*v_i bits per region)
-        is trapped inside the low (17 + v_max)-bit ideal (seed48 mod 2^{17+v_max}), so arbitrarily many
-        bound=24 structures contribute at most 20 bits from mod-8 residues plus 2*log2(3) = 3.1699 bits/region
-        on the upper 28 bits. Returns (total_effective_bits, trapped_low_cap_bits, expected_collisions_48).
-        """
         v_max = 0
         low_info = 0.0
         upper_info = 0.0
@@ -198,14 +202,8 @@ class HenselCrtLow48Solver:
             else:
                 v, m_odd = _v2_and_odd_part(b)
                 v_max = max(v_max, v)
-                # Ambiguity conservatively charged against odd/upper component first
                 low_info += 2.0 * v
                 upper_info += max(0.0, 2.0 * math.log2(m_odd) - ambig_loss)
-        low_cap = 17 + v_max if v_max > 0 else 0
-        # Base 17 carry bits absorb up to (17 + v_max) bits of low-bit constraints; more precisely,
-        # mod 2^v checks constrain at most (17 + v_max) bits once enough regions accumulate:
-        effective_low = min(float(17 + v_max), 17.0 + low_info) - 17.0 if v_max > 0 else 0.0
-        # Wait: each region gives 2*v bits constraining a (17+v_max)-bit prefix from 2^{17+v_max} down to >=1:
         capped_low_reduction = min(float(17 + v_max), low_info)
         total_bits = capped_low_reduction + upper_info
         expected_collisions = 2.0 ** max(0.0, 48.0 - total_bits)
@@ -215,19 +213,13 @@ class HenselCrtLow48Solver:
     def lift_low_bits(
         specs: Dict[str, RandomSpreadSpec],
         fit_constraints: Sequence[PlacementConstraint],
-    ) -> Tuple[int, np.ndarray]:
-        """
-        Stage 1: Exact 2-adic Hensel Bit-Slicing on bits [0 .. 17 + v_max - 1].
-        Vectorized level-by-level lifting from k=17 up to k=17+v_max.
-        """
-        # Collect constraints whose bound is NOT a pure power of 2 and has v >= 1
+    ) -> Tuple[int, Sequence[int]]:
         mod2_checks: List[Tuple[int, int, Set[Tuple[int, int]]]] = []
         v_max = 0
         for c in fit_constraints:
             spec = specs[c.structure_id]
             b = spec.bound
             if (b & (b - 1)) == 0:
-                # Power-of-2 bound uses top bits >> 31 in LegacyLcg48, handled in Stage 2!
                 continue
             v, _ = _v2_and_odd_part(b)
             if v > 0:
@@ -236,70 +228,87 @@ class HenselCrtLow48Solver:
                 mod2_checks.append((mix, v, set(c.allowed_offsets)))
 
         k_max = 17 + v_max
+        if np is not None:
+            if v_max == 0:
+                return 17, np.arange(1 << 17, dtype=np.uint64)
+            candidates = np.arange(1 << 17, dtype=np.uint64)
+            mult = np.uint64(LCG_MULT)
+            add = np.uint64(LCG_ADD)
+            for level in range(1, v_max + 1):
+                bit_pos = 16 + level
+                bit_mask = np.uint64((1 << (bit_pos + 1)) - 1)
+                sub_mod = 1 << level
+                sub_mask = np.uint64(sub_mod - 1)
+                high_bit = np.uint64(1 << bit_pos)
+                candidates = np.concatenate([candidates, candidates | high_bit])
+                for mix, v, allowed in mod2_checks:
+                    if v < level or candidates.size == 0:
+                        continue
+                    allowed_pairs = {(dx & (sub_mod - 1), dz & (sub_mod - 1)) for (dx, dz) in allowed}
+                    if len(allowed_pairs) >= sub_mod * sub_mod:
+                        continue
+                    mix_u = np.uint64(mix & int(bit_mask))
+                    s0 = ((candidates + mix_u) ^ (mult & bit_mask)) & bit_mask
+                    s1 = (s0 * mult + add) & bit_mask
+                    s2 = (s1 * mult + add) & bit_mask
+                    rx = (s1 >> np.uint64(17)) & sub_mask
+                    rz = (s2 >> np.uint64(17)) & sub_mask
+                    lut = np.zeros(sub_mod * sub_mod, dtype=bool)
+                    for px, pz in allowed_pairs:
+                        lut[px * sub_mod + pz] = True
+                    idx = rx * np.uint64(sub_mod) + rz
+                    candidates = candidates[lut[idx]]
+            return k_max, candidates
+
         if v_max == 0:
-            return 17, np.arange(1 << 17, dtype=np.uint64)
-
-        # Start with all 2^17 base prefixes (bits 0..16 carry into bit 17)
-        candidates = np.arange(1 << 17, dtype=np.uint64)
-        mult = np.uint64(LCG_MULT)
-        add = np.uint64(LCG_ADD)
-
-        # Lift bit-by-bit from level 18..k_max (each step doubles candidates then prunes across all constraints)
+            return 17, list(range(1 << 17))
+        py_cands = list(range(1 << 17))
+        mult_i = LCG_MULT
+        add_i = LCG_ADD
         for level in range(1, v_max + 1):
-            bit_pos = 16 + level  # 17, 18, 19, ...
-            bit_mask = np.uint64((1 << (bit_pos + 1)) - 1)
+            bit_pos = 16 + level
+            bit_mask_i = (1 << (bit_pos + 1)) - 1
             sub_mod = 1 << level
-            sub_mask = np.uint64(sub_mod - 1)
-
-            # Branch bit `bit_pos` in {0, 1}
-            high_bit = np.uint64(1 << bit_pos)
-            candidates = np.concatenate([candidates, candidates | high_bit])
-
-            # Prune across all constraints that have v >= level
+            sub_mask_i = sub_mod - 1
+            high_bit_i = 1 << bit_pos
+            py_cands = py_cands + [c | high_bit_i for c in py_cands]
+            mult_m = mult_i & bit_mask_i
             for mix, v, allowed in mod2_checks:
-                if v < level or candidates.size == 0:
+                if v < level or not py_cands:
                     continue
-                allowed_pairs = {(dx & (sub_mod - 1), dz & (sub_mod - 1)) for (dx, dz) in allowed}
+                allowed_pairs = {(dx & sub_mask_i, dz & sub_mask_i) for (dx, dz) in allowed}
                 if len(allowed_pairs) >= sub_mod * sub_mod:
                     continue
-
-                mix_u = np.uint64(mix & int(bit_mask))
-                s0 = ((candidates + mix_u) ^ (mult & bit_mask)) & bit_mask
-                s1 = (s0 * mult + add) & bit_mask
-                s2 = (s1 * mult + add) & bit_mask
-                rx = (s1 >> np.uint64(17)) & sub_mask
-                rz = (s2 >> np.uint64(17)) & sub_mask
-
-                # Build boolean lookup table of size sub_mod * sub_mod
-                lut = np.zeros(sub_mod * sub_mod, dtype=bool)
+                lut_py = [False] * (sub_mod * sub_mod)
                 for px, pz in allowed_pairs:
-                    lut[px * sub_mod + pz] = True
-                idx = rx * np.uint64(sub_mod) + rz
-                candidates = candidates[lut[idx]]
-
-        return k_max, candidates
+                    lut_py[px * sub_mod + pz] = True
+                mix_u_i = mix & bit_mask_i
+                next_cands: List[int] = []
+                for c in py_cands:
+                    s0 = ((c + mix_u_i) ^ mult_m) & bit_mask_i
+                    s1 = (s0 * mult_i + add_i) & bit_mask_i
+                    s2 = (s1 * mult_i + add_i) & bit_mask_i
+                    rx = (s1 >> 17) & sub_mask_i
+                    rz = (s2 >> 17) & sub_mask_i
+                    if lut_py[rx * sub_mod + rz]:
+                        next_cands.append(c)
+                py_cands = next_cands
+        return k_max, py_cands
 
     @staticmethod
     def solve_full48(
         specs: Dict[str, RandomSpreadSpec],
         observations: Sequence[PlacementConstraint],
         max_results: int = 32,
-        timeout_sec: float = 30.0,
+        timeout_sec: float = 60.0,
         chunk_batch: int = 2_000_000,
     ) -> HenselSolveReport:
-        """
-        Full 48-bit seed recovery without Z3:
-        Stage 1: 2-adic Hensel Bit-Lifting -> surviving low_k prefixes.
-        Stage 2: Optimal Anchor-Region Selection + Bijective Affine Inverse Stride on Y1 == target (mod m0).
-        Stage 3: Exact LegacyLcg48 + HOLDOUT verification.
-        """
         t0 = time.perf_counter()
         fit_obs = [c for c in observations if c.role == SplitRole.FIT]
         holdout_obs = [c for c in observations if c.role == SplitRole.HOLDOUT]
         if len(fit_obs) < 2:
             raise ValueError("At least 2 FIT constraints required")
 
-        # Validate non-overlapping regions per structure kind
         seen_regions: Set[Tuple[str, int, int]] = set()
         for c in observations:
             key = (c.structure_id, c.region_x, c.region_z)
@@ -313,7 +322,6 @@ class HenselCrtLow48Solver:
         upper_mask = upper_space - 1
         low_mask = (1 << k_bits) - 1
 
-        # Select optimal non-power-of-2 anchor constraint maximizing m0^2 / |allowed_offsets|
         best_anchor_idx = -1
         best_score = -1.0
         for idx, c in enumerate(fit_obs):
@@ -334,7 +342,6 @@ class HenselCrtLow48Solver:
         _, m0 = _v2_and_odd_part(anchor_spec.bound)
         anchor_mix = region_mixer(anchor.region_x, anchor.region_z, anchor_spec.salt)
 
-        # Remaining FIT constraints ordered by selectivity (smallest |allowed_offsets| / bound^2 first)
         other_fit: List[Tuple[PlacementConstraint, RandomSpreadSpec, int]] = []
         for idx, c in enumerate(fit_obs):
             if idx == best_anchor_idx:
@@ -344,10 +351,12 @@ class HenselCrtLow48Solver:
         other_fit.sort(key=lambda item: len(item[0].allowed_offsets) / (item[1].bound ** 2))
 
         a_inv_upper = pow(LCG_MULT, -1, upper_space)
-        shift_factor = 1 << (k_bits - 17)
+        shift = k_bits - 17
+        shift_factor = 1 << shift
         shift_inv_mod_m0 = pow(shift_factor, -1, m0) if m0 > 1 else 1
         a_high = (LCG_MULT >> k_bits) & upper_mask
         a_low = LCG_MULT & low_mask
+        a_up = LCG_MULT & upper_mask
 
         verified_map: Dict[int, VerifiedLow48Candidate] = {}
         holdout_rejected = 0
@@ -355,8 +364,8 @@ class HenselCrtLow48Solver:
         timed_out = False
         cap_hit = False
 
-        for low_val_np in low_prefixes:
-            low_val = int(low_val_np)
+        for low_val_raw in low_prefixes:
+            low_val = int(low_val_raw)
             low_sum0 = low_val + (anchor_mix & low_mask)
             x_low = low_sum0 & low_mask
             carry0 = low_sum0 >> k_bits
@@ -372,8 +381,8 @@ class HenselCrtLow48Solver:
             r2 = (base2 >> 17) & (shift_factor - 1)
 
             for dx0, dz0 in anchor.allowed_offsets:
-                # Quick consistency check on low bits of anchor
-                if (anchor_spec.bound & (anchor_spec.bound - 1)) != 0:
+                anchor_pow2 = (anchor_spec.bound & (anchor_spec.bound - 1)) == 0
+                if not anchor_pow2:
                     v0, _ = _v2_and_odd_part(anchor_spec.bound)
                     if (dx0 & ((1 << v0) - 1)) != (r1 & ((1 << v0) - 1)):
                         continue
@@ -389,103 +398,187 @@ class HenselCrtLow48Solver:
 
                 if y1_rem >= upper_space:
                     continue
-                t_count = (upper_space - 1 - y1_rem) // m0 + 1
 
-                for t_start in range(0, t_count, chunk_batch):
-                    if time.perf_counter() - t0 > timeout_sec:
-                        timed_out = True
-                        break
-                    t_end = min(t_count, t_start + chunk_batch)
-                    evaluated_strides += (t_end - t_start)
+                if np is not None:
+                    t_count = (upper_space - 1 - y1_rem) // m0 + 1
+                    for t_start in range(0, t_count, chunk_batch):
+                        if time.perf_counter() - t0 > timeout_sec:
+                            timed_out = True
+                            break
+                        t_end = min(t_count, t_start + chunk_batch)
+                        evaluated_strides += (t_end - t_start)
 
-                    t_vec = np.arange(t_start, t_end, dtype=np.uint64)
-                    y1_vec = np.uint64(y1_rem) + np.uint64(m0) * t_vec
+                        t_vec = np.arange(t_start, t_end, dtype=np.uint64)
+                        y1_vec = np.uint64(y1_rem) + np.uint64(m0) * t_vec
 
-                    # Filter 1: Anchor dx0 exact range & modulo check
-                    bits1_vec = (y1_vec << np.uint64(k_bits - 17)) | np.uint64(r1)
-                    if (anchor_spec.bound & (anchor_spec.bound - 1)) == 0:
-                        dx_ok = ((np.uint64(anchor_spec.bound) * bits1_vec) >> np.uint64(31)) == np.uint64(dx0)
-                    else:
-                        dx_ok = (bits1_vec % np.uint64(anchor_spec.bound)) == np.uint64(dx0)
-                    y1_vec = y1_vec[dx_ok]
-                    if y1_vec.size == 0:
-                        continue
-
-                    # Filter 2: Anchor dz0 exact check (pure affine in Y1!)
-                    y2_vec = (np.uint64(B2) + np.uint64(LCG_MULT & upper_mask) * y1_vec) & np.uint64(upper_mask)
-                    if m0 > 1:
-                        y1_vec = y1_vec[(y2_vec % np.uint64(m0)) == np.uint64(y2_rem)]
+                        bits1_vec = (y1_vec << np.uint64(shift)) | np.uint64(r1)
+                        if anchor_pow2:
+                            dx_ok = ((np.uint64(anchor_spec.bound) * bits1_vec) >> np.uint64(31)) == np.uint64(dx0)
+                        else:
+                            dx_ok = (bits1_vec % np.uint64(anchor_spec.bound)) == np.uint64(dx0)
+                        y1_vec = y1_vec[dx_ok]
                         if y1_vec.size == 0:
                             continue
-                        y2_vec = (np.uint64(B2) + np.uint64(LCG_MULT & upper_mask) * y1_vec) & np.uint64(upper_mask)
 
-                    bits2_vec = (y2_vec << np.uint64(k_bits - 17)) | np.uint64(r2)
-                    if (anchor_spec.bound & (anchor_spec.bound - 1)) == 0:
-                        dz_ok = ((np.uint64(anchor_spec.bound) * bits2_vec) >> np.uint64(31)) == np.uint64(dz0)
-                    else:
-                        dz_ok = (bits2_vec % np.uint64(anchor_spec.bound)) == np.uint64(dz0)
-                    y1_vec = y1_vec[dz_ok]
-                    if y1_vec.size == 0:
-                        continue
+                        y2_vec = (np.uint64(B2) + np.uint64(a_up) * y1_vec) & np.uint64(upper_mask)
+                        if m0 > 1:
+                            y1_vec = y1_vec[(y2_vec % np.uint64(m0)) == np.uint64(y2_rem)]
+                            if y1_vec.size == 0:
+                                continue
+                            y2_vec = (np.uint64(B2) + np.uint64(a_up) * y1_vec) & np.uint64(upper_mask)
 
-                    # Bijectively invert Y1 -> W -> U -> u -> seed48
-                    W_vec = ((y1_vec - np.uint64(B1)) * np.uint64(a_inv_upper)) & np.uint64(upper_mask)
-                    U_vec = W_vec ^ np.uint64(a_high)
-                    u_vec = (U_vec - np.uint64(m0_high_plus_carry)) & np.uint64(upper_mask)
-                    seeds = np.uint64(low_val) | (u_vec << np.uint64(k_bits))
-
-                    # Cascaded filter across remaining FIT constraints
-                    for c_other, sp_other, mix_other in other_fit:
-                        if seeds.size == 0:
-                            break
-                        s0 = ((seeds + np.uint64(mix_other)) ^ np.uint64(LCG_MULT)) & np.uint64(LCG_MASK)
-                        s1 = (s0 * np.uint64(LCG_MULT) + np.uint64(LCG_ADD)) & np.uint64(LCG_MASK)
-                        s2 = (s1 * np.uint64(LCG_MULT) + np.uint64(LCG_ADD)) & np.uint64(LCG_MASK)
-                        b1 = s1 >> np.uint64(17)
-                        b2 = s2 >> np.uint64(17)
-                        bnd = np.uint64(sp_other.bound)
-                        if (sp_other.bound & (sp_other.bound - 1)) == 0:
-                            dx_c = (bnd * b1) >> np.uint64(31)
-                            dz_c = (bnd * b2) >> np.uint64(31)
+                        bits2_vec = (y2_vec << np.uint64(shift)) | np.uint64(r2)
+                        if anchor_pow2:
+                            dz_ok = ((np.uint64(anchor_spec.bound) * bits2_vec) >> np.uint64(31)) == np.uint64(dz0)
                         else:
-                            dx_c = b1 % bnd
-                            dz_c = b2 % bnd
+                            dz_ok = (bits2_vec % np.uint64(anchor_spec.bound)) == np.uint64(dz0)
+                        y1_vec = y1_vec[dz_ok]
+                        if y1_vec.size == 0:
+                            continue
 
-                        if len(c_other.allowed_offsets) == 1:
-                            tx, tz = c_other.allowed_offsets[0]
-                            keep = (dx_c == np.uint64(tx)) & (dz_c == np.uint64(tz))
-                        else:
-                            keep = np.zeros(seeds.size, dtype=bool)
-                            for tx, tz in c_other.allowed_offsets:
-                                keep |= (dx_c == np.uint64(tx)) & (dz_c == np.uint64(tz))
-                        seeds = seeds[keep]
+                        W_vec = ((y1_vec - np.uint64(B1)) * np.uint64(a_inv_upper)) & np.uint64(upper_mask)
+                        U_vec = W_vec ^ np.uint64(a_high)
+                        u_vec = (U_vec - np.uint64(m0_high_plus_carry)) & np.uint64(upper_mask)
+                        seeds = np.uint64(low_val) | (u_vec << np.uint64(k_bits))
 
-                    # Stage 3: Exact Java LegacyLcg48 & HOLDOUT verification
-                    for cand_np in seeds:
-                        cand = int(cand_np)
-                        if cand in verified_map:
-                            continue
-                        if not all(
-                            potential_offset(cand, c.region_x, c.region_z, specs[c.structure_id]) in c.allowed_offsets
-                            for c in fit_obs
-                        ):
-                            continue
-                        if holdout_obs and not all(
-                            potential_offset(cand, h.region_x, h.region_z, specs[h.structure_id]) in h.allowed_offsets
-                            for h in holdout_obs
-                        ):
-                            holdout_rejected += 1
-                            continue
-                        verified_map[cand] = VerifiedLow48Candidate(
-                            seed_low48=cand,
-                            fit_matches=len(fit_obs),
-                            holdout_matches=len(holdout_obs),
-                        )
-                        if len(verified_map) >= max_results:
-                            cap_hit = True
+                        for c_other, sp_other, mix_other in other_fit:
+                            if seeds.size == 0:
+                                break
+                            s0 = ((seeds + np.uint64(mix_other)) ^ np.uint64(LCG_MULT)) & np.uint64(LCG_MASK)
+                            s1 = (s0 * np.uint64(LCG_MULT) + np.uint64(LCG_ADD)) & np.uint64(LCG_MASK)
+                            s2 = (s1 * np.uint64(LCG_MULT) + np.uint64(LCG_ADD)) & np.uint64(LCG_MASK)
+                            b1 = s1 >> np.uint64(17)
+                            b2 = s2 >> np.uint64(17)
+                            bnd = np.uint64(sp_other.bound)
+                            if (sp_other.bound & (sp_other.bound - 1)) == 0:
+                                dx_c = (bnd * b1) >> np.uint64(31)
+                                dz_c = (bnd * b2) >> np.uint64(31)
+                            else:
+                                dx_c = b1 % bnd
+                                dz_c = b2 % bnd
+                            if len(c_other.allowed_offsets) == 1:
+                                tx, tz = c_other.allowed_offsets[0]
+                                keep = (dx_c == np.uint64(tx)) & (dz_c == np.uint64(tz))
+                            else:
+                                keep = np.zeros(seeds.size, dtype=bool)
+                                for tx, tz in c_other.allowed_offsets:
+                                    keep |= (dx_c == np.uint64(tx)) & (dz_c == np.uint64(tz))
+                            seeds = seeds[keep]
+
+                        cand_iter = [int(x) for x in seeds]
+                        for cand in cand_iter:
+                            if cand in verified_map:
+                                continue
+                            if not all(
+                                potential_offset(cand, c.region_x, c.region_z, specs[c.structure_id]) in c.allowed_offsets
+                                for c in fit_obs
+                            ):
+                                continue
+                            if holdout_obs and not all(
+                                potential_offset(cand, h.region_x, h.region_z, specs[h.structure_id]) in h.allowed_offsets
+                                for h in holdout_obs
+                            ):
+                                holdout_rejected += 1
+                                continue
+                            verified_map[cand] = VerifiedLow48Candidate(
+                                seed_low48=cand,
+                                fit_matches=len(fit_obs),
+                                holdout_matches=len(holdout_obs),
+                            )
+                            if len(verified_map) >= max_results:
+                                cap_hit = True
+                                break
+                        if cap_hit or timed_out:
                             break
-                    if cap_hit or timed_out:
-                        break
+                else:
+                    # Pure-Python incremental stride solver
+                    step_y2 = (a_up * m0) & upper_mask
+                    y2 = (B2 + a_up * y1_rem) & upper_mask
+                    c0_other, sp0_other, mix0_other = other_fit[0]
+                    bnd0_other = sp0_other.bound
+                    pow2_0 = (bnd0_other & (bnd0_other - 1)) == 0
+                    allowed0_set = set(c0_other.allowed_offsets)
+                    allowed0_dx = {ox for ox, _ in allowed0_set}
+                    rest_other = [(set(co.allowed_offsets), spo.bound, (spo.bound & (spo.bound - 1)) == 0, mxo)
+                                  for co, spo, mxo in other_fit[1:]]
+                    mult_i = LCG_MULT
+                    add_i = LCG_ADD
+                    mask48 = LCG_MASK
+                    anchor_bnd = anchor_spec.bound
+                    batch_span = m0 * chunk_batch
+
+                    for y1_base in range(y1_rem, upper_space, batch_span):
+                        if time.perf_counter() - t0 > timeout_sec:
+                            timed_out = True
+                            break
+                        y1_limit = min(upper_space, y1_base + batch_span)
+                        evaluated_strides += (y1_limit - 1 - y1_base) // m0 + 1
+                        for y1 in range(y1_base, y1_limit, m0):
+                            if anchor_pow2:
+                                if ((anchor_bnd * ((y1 << shift) | r1)) >> 31) != dx0:
+                                    y2 = (y2 + step_y2) & upper_mask
+                                    continue
+                                if ((anchor_bnd * ((y2 << shift) | r2)) >> 31) != dz0:
+                                    y2 = (y2 + step_y2) & upper_mask
+                                    continue
+                            elif y2 % m0 != y2_rem:
+                                y2 = (y2 + step_y2) & upper_mask
+                                continue
+
+                            w_val = ((y1 - B1) * a_inv_upper) & upper_mask
+                            u_val = ((w_val ^ a_high) - m0_high_plus_carry) & upper_mask
+                            cand = low_val | (u_val << k_bits)
+                            y2 = (y2 + step_y2) & upper_mask
+
+                            s0_c = ((cand + mix0_other) ^ mult_i) & mask48
+                            s1_c = (s0_c * mult_i + add_i) & mask48
+                            b1_c = s1_c >> 17
+                            dx_c = ((bnd0_other * b1_c) >> 31) if pow2_0 else (b1_c % bnd0_other)
+                            if dx_c not in allowed0_dx:
+                                continue
+                            s2_c = (s1_c * mult_i + add_i) & mask48
+                            b2_c = s2_c >> 17
+                            dz_c = ((bnd0_other * b2_c) >> 31) if pow2_0 else (b2_c % bnd0_other)
+                            if (dx_c, dz_c) not in allowed0_set:
+                                continue
+
+                            passed_rest = True
+                            for al_set, bnd_r, pow2_r, mix_r in rest_other:
+                                s0_r = ((cand + mix_r) ^ mult_i) & mask48
+                                s1_r = (s0_r * mult_i + add_i) & mask48
+                                b1_r = s1_r >> 17
+                                dx_r = ((bnd_r * b1_r) >> 31) if pow2_r else (b1_r % bnd_r)
+                                s2_r = (s1_r * mult_i + add_i) & mask48
+                                b2_r = s2_r >> 17
+                                dz_r = ((bnd_r * b2_r) >> 31) if pow2_r else (b2_r % bnd_r)
+                                if (dx_r, dz_r) not in al_set:
+                                    passed_rest = False
+                                    break
+                            if not passed_rest or cand in verified_map:
+                                continue
+
+                            if not all(
+                                potential_offset(cand, c.region_x, c.region_z, specs[c.structure_id]) in c.allowed_offsets
+                                for c in fit_obs
+                            ):
+                                continue
+                            if holdout_obs and not all(
+                                potential_offset(cand, h.region_x, h.region_z, specs[h.structure_id]) in h.allowed_offsets
+                                for h in holdout_obs
+                            ):
+                                holdout_rejected += 1
+                                continue
+                            verified_map[cand] = VerifiedLow48Candidate(
+                                seed_low48=cand,
+                                fit_matches=len(fit_obs),
+                                holdout_matches=len(holdout_obs),
+                            )
+                            if len(verified_map) >= max_results:
+                                cap_hit = True
+                                break
+                        if cap_hit or timed_out:
+                            break
+
                 if cap_hit or timed_out:
                     break
             if cap_hit or timed_out:
@@ -505,7 +598,7 @@ class HenselCrtLow48Solver:
         return HenselSolveReport(
             completion=comp,
             low_bit_depth=k_bits,
-            surviving_low_prefixes=int(low_prefixes.size),
+            surviving_low_prefixes=len(low_prefixes),
             anchor_structure=anchor.structure_id,
             anchor_stride_modulus=m0,
             stage2_evaluated_strides=evaluated_strides,
@@ -521,10 +614,6 @@ class HenselCrtLow48Solver:
         low_bit_depth: int,
         fixed_low_prefix: int,
     ) -> str:
-        """
-        Exports a CRT-strength-reduced QF_BV SMT-LIB2 script conditioned on a Hensel-verified
-        low_bit_depth prefix, replacing full 48-bit bvurem(bound) with free bit-extracts + odd-factor modulo.
-        """
         upper_bits = 48 - low_bit_depth
         lines = [
             "; WorldSeedLab P46 CRT-Strength-Reduced SMT-LIB2 Script",
@@ -561,15 +650,9 @@ class HenselCrtLow48Solver:
         return "\n".join(lines)
 
 
-# ---------------------------------------------------------------------------
-# 2. Enhancement #2: EntropyCascadedBiomeSearch
-#    (6D Hyperbox Entropy Prior + 3D Anisotropic Maximin + Adaptive Cascade)
-# ---------------------------------------------------------------------------
-
 @dataclass(frozen=True)
 class ClimateHyperboxEntry:
     biome_id: str
-    # Six intervals [(min_t, max_t), (min_h, max_h), (min_c, max_c), (min_e, max_e), (min_d, max_d), (min_w, max_w)] in [-4, 4]
     axes: Tuple[Tuple[float, float], ...]
     offset: float = 0.0
 
@@ -583,17 +666,9 @@ class QuartSamplePoint:
 
 
 class EntropyCascadedBiomeSearch:
-    """
-    Self-developed information-theoretic Quart sample selector and adaptive early-exit
-    High-16 evaluator for Full64BiomeCandidateSearch / P41ConditionalHigh16Search.
-    """
 
     @staticmethod
     def estimate_biome_priors(entries: Sequence[ClimateHyperboxEntry]) -> Dict[str, float]:
-        """
-        Computes analytical occupancy volume priors inside [-4, 4]^6 with offset penalty
-        and Gaussian core concentration weighting (MultiNoise samples concentrate near 0).
-        """
         raw_weights: Dict[str, float] = {}
         total_weight = 0.0
         for e in entries:
@@ -602,7 +677,6 @@ class EntropyCascadedBiomeSearch:
                 clamped_lo = max(-2.5, min(2.5, lo))
                 clamped_hi = max(-2.5, min(2.5, hi))
                 span = max(1e-3, clamped_hi - clamped_lo)
-                # Weight by standard normal density at interval midpoint (sigma ~ 1.0 in climate space)
                 mid = 0.5 * (clamped_lo + clamped_hi)
                 density = math.exp(-0.5 * mid * mid)
                 vol *= span * density
@@ -624,12 +698,7 @@ class EntropyCascadedBiomeSearch:
         target_count: int = 8,
         min_horiz_quart_dist: int = 256,
     ) -> Tuple[List[QuartSamplePoint], List[QuartSamplePoint]]:
-        """
-        Selects spatially independent 3D Quart samples maximizing joint Shannon self-information
-        + 3D anisotropic dispersion + vertical depth diversity, returning (FIT, HOLDOUT).
-        """
         min_dist_sq = min_horiz_quart_dist * min_horiz_quart_dist
-        # Deduplicate by 512-block macro-bucket keeping highest self-information sample per bucket
         buckets: Dict[Tuple[int, int, int], Tuple[float, QuartSamplePoint]] = {}
         for pt in pool:
             p = priors.get(pt.biome_id, 0.05)
@@ -650,7 +719,6 @@ class EntropyCascadedBiomeSearch:
             best_pt: Optional[QuartSamplePoint] = None
             best_score = -1e18
             for pt in candidates:
-                # Strict horizontal separation constraint (>= 256 quarts = 1024 blocks)
                 min_d2 = min((pt.quart_x - s.quart_x) ** 2 + (pt.quart_z - s.quart_z) ** 2 for s in selected)
                 if min_d2 < min_dist_sq:
                     continue
@@ -669,7 +737,6 @@ class EntropyCascadedBiomeSearch:
             selected.append(best_pt)
             seen_biomes.add(best_pt.biome_id)
 
-        # Deterministic interleaved split: keep highest-information points balanced across FIT and HOLDOUT
         fit_count = max(2, (len(selected) * 3) // 5)
         fit = selected[:fit_count]
         holdout = selected[fit_count:]
@@ -684,12 +751,6 @@ class EntropyCascadedBiomeSearch:
         sampler_factory: Callable[[int], Callable[[int, int, int], str]],
         recalibrate_interval: int = 256,
     ) -> Tuple[List[int], int]:
-        """
-        Evaluates (low48, high16) with prior-initialized & online empirical-rejection-rate
-        cascaded ordering so rare/high-rejection quarts short-circuit immediately.
-        Returns (matching_full64_seeds, total_biome_queries).
-        """
-        # Initial order: lowest prior probability (highest rejection power) first
         order = sorted(range(len(fit_samples)), key=lambda i: priors.get(fit_samples[i].biome_id, 0.5))
         trials = [1] * len(fit_samples)
         rejects = [1.0 - priors.get(fit_samples[i].biome_id, 0.5) for i in range(len(fit_samples))]
@@ -704,7 +765,6 @@ class EntropyCascadedBiomeSearch:
                 full_seed = (high16 << 48) | low_masked
                 sampler = sampler_factory(full_seed)
 
-                # Periodically adapt cascade order by empirical rejection rate
                 step += 1
                 if step % recalibrate_interval == 0 and len(order) > 1:
                     order.sort(key=lambda idx: -(rejects[idx] / trials[idx]))
@@ -733,17 +793,7 @@ class EntropyCascadedBiomeSearch:
         return matches, total_queries
 
 
-# ---------------------------------------------------------------------------
-# 3. Enhancement #3: DisjointSetClusterIndex & BayesianStructureDetector
-#    (Order-Invariant Spatial Union-Find + Multinomial Log-Likelihood Ratio)
-# ---------------------------------------------------------------------------
-
 class DisjointSetClusterIndex:
-    """
-    Fixes the order-dependent bridging split defect in CandidateClusterIndex.java:
-    When chunks arrive as (0,0) -> (4,0) -> (2,0) under radius=2, (2,0) bridges the two
-    components via path-compressed Union-Find so both merge into a single canonical cluster.
-    """
 
     def __init__(self, neighbor_radius: int = 2) -> None:
         if neighbor_radius < 1 or neighbor_radius > 8:
@@ -769,7 +819,6 @@ class DisjointSetClusterIndex:
         self._parent[rb] = ra
         if self._rank[ra] == self._rank[rb]:
             self._rank[ra] += 1
-        # Canonical deterministic anchor = lexicographically smallest (chunkX, chunkZ)
         if self._anchor_coord[rb] < self._anchor_coord[ra]:
             self._anchor_coord[ra] = self._anchor_coord[rb]
         return ra
@@ -798,7 +847,6 @@ class DisjointSetClusterIndex:
         return self._find(node_id)
 
     def canonical_clusters(self, kind: str) -> Dict[Tuple[int, int], List[Tuple[int, int]]]:
-        """Returns order-invariant clusters keyed by canonical minimum (chunkX, chunkZ)."""
         grid = self._coords_to_node.get(kind, {})
         groups: Dict[int, List[Tuple[int, int]]] = {}
         for coord, node_id in grid.items():
@@ -826,12 +874,7 @@ class BayesianStructureHit:
 
 
 class BayesianStructureDetector:
-    """
-    Coverage-adaptive Multinomial Log-Likelihood Ratio (LLR) structure classifier.
-    Strictly inspects ONLY non-ore, non-NBT architectural block counts within [32, 8192] scanned cells.
-    """
 
-    # Each profile maps structure_id -> list of (group_name, block_ids, p_struct, p_background)
     PROFILES: Dict[str, List[Tuple[str, Set[str], float, float]]] = {
         "minecraft:desert_pyramid": [
             ("sandstone_shell", {"minecraft:sandstone", "minecraft:Sandstone", "minecraft:cut_sandstone", "minecraft:smooth_sandstone", "minecraft:sandstone_stairs", "minecraft:sandstone_slab"}, 0.22, 0.035),
@@ -859,7 +902,7 @@ class BayesianStructureDetector:
             raise ValueError(f"scanned_cells out of bounds [32, 8192]: {scanned_cells}")
 
         hits: List[BayesianStructureHit] = []
-        prior_odds = 0.01  # Conservative 1% prior odds per chunk
+        prior_odds = 0.01
 
         for struct_id, groups in cls.PROFILES.items():
             llr = 0.0
@@ -887,10 +930,9 @@ class BayesianStructureDetector:
             log_post_odds = math.log(prior_odds) + llr
             post_prob = 1.0 / (1.0 + math.exp(-max(-50.0, min(50.0, log_post_odds))))
 
-            # Co-occurrence diversity gate: require secondary rare ornamental groups >= 2 total blocks
             rare_count = sum(
                 sum(max(0, blocks.get(b, 0)) for b in block_set)
-                for idx_g, (_, block_set, _, p0) in enumerate(groups)
+                for _, block_set, _, p0 in groups
                 if p0 < 0.001
             )
             required_groups = len(groups) if len(groups) <= 2 else len(groups) - 1
@@ -913,12 +955,6 @@ class BayesianStructureDetector:
         return hits
 
 
-# ---------------------------------------------------------------------------
-# 4. Enhancement #4: IntegralPyramidFootprintScanner
-#    (O(1) 2D Multi-Channel Summed-Area Table + Terracotta Symmetry Tightener)
-# ---------------------------------------------------------------------------
-
-# Matching ClientVisibleDesertPyramidRaster.java constants
 VOX_AIR = 0
 VOX_SANDSTONE = 1
 VOX_CARVED = 2
@@ -934,61 +970,80 @@ class PyramidWindowMatch:
     min_z: int
     max_x: int
     max_z: int
-    compatible_rotations: Tuple[str, ...]  # Subset of ("NONE", "CLOCKWISE_90", "CLOCKWISE_180", "COUNTERCLOCKWISE_90")
+    compatible_rotations: Tuple[str, ...]
+
+
+def _build_2d_sat_from_cols(w: int, d: int, cols: List[List[int]]) -> List[List[int]]:
+    sat = [[0] * (d + 1) for _ in range(w + 1)]
+    for x in range(w):
+        row_acc = 0
+        prev_row = sat[x]
+        cur_row = sat[x + 1]
+        col_x = cols[x]
+        for z in range(d):
+            row_acc += col_x[z]
+            cur_row[z + 1] = prev_row[z + 1] + row_acc
+    return sat
 
 
 class IntegralPyramidFootprintScanner:
-    """
-    Replaces O(W^2 * H) repeated per-window voxel loops in ClientVisibleDesertPyramidRaster
-    with 2D column-aggregated Summed-Area Tables (SAT) for O(1) window evaluation,
-    plus sand-burial-tolerant perimeter scoring and porch tower rotation disambiguation.
-    """
 
     PYRAMID_SIZE = 21
 
-    def __init__(self, grid_3d: np.ndarray, origin_x: int, origin_z: int) -> None:
-        """
-        grid_3d: uint8 array of shape (W, D, H) with ClientVisibleDesertPyramidRaster voxel codes.
-        """
-        if grid_3d.ndim != 3:
+    def __init__(self, grid_3d: Any, origin_x: int, origin_z: int) -> None:
+        if getattr(grid_3d, "ndim", None) != 3:
             raise ValueError("grid_3d must have shape (W, D, H)")
         self.grid = grid_3d
         self.W, self.D, self.H = grid_3d.shape
         self.origin_x = origin_x
         self.origin_z = origin_z
 
-        # Build 2D Summed-Area Tables (shape (W+1, D+1)) for each voxel channel + upper-half air channel
-        self._sat: Dict[int, np.ndarray] = {}
-        for code in (VOX_AIR, VOX_SANDSTONE, VOX_CARVED, VOX_ORANGE_TERRA, VOX_BLUE_TERRA, VOX_UNLOADED):
-            col_counts = np.sum(grid_3d == code, axis=2, dtype=np.int32)
-            sat = np.zeros((self.W + 1, self.D + 1), dtype=np.int32)
-            sat[1:, 1:] = np.cumsum(np.cumsum(col_counts, axis=0), axis=1)
-            self._sat[code] = sat
         mid_h = self.H // 2
-        upper_air_cols = np.sum(grid_3d[:, :, mid_h:] == VOX_AIR, axis=2, dtype=np.int32)
-        self._upper_air_sat = np.zeros((self.W + 1, self.D + 1), dtype=np.int32)
-        self._upper_air_sat[1:, 1:] = np.cumsum(np.cumsum(upper_air_cols, axis=0), axis=1)
-        masonry_cols = np.sum(
-            (grid_3d == VOX_SANDSTONE) | (grid_3d == VOX_CARVED) | (grid_3d == VOX_ORANGE_TERRA) | (grid_3d == VOX_BLUE_TERRA),
-            axis=2, dtype=np.int32,
-        )
-        self._masonry_sat = np.zeros((self.W + 1, self.D + 1), dtype=np.int32)
-        self._masonry_sat[1:, 1:] = np.cumsum(np.cumsum(masonry_cols, axis=0), axis=1)
+        if isinstance(grid_3d, PureGrid3D):
+            raw = grid_3d._data
+        else:
+            raw = grid_3d.tolist()
+
+        codes = (VOX_AIR, VOX_SANDSTONE, VOX_CARVED, VOX_ORANGE_TERRA, VOX_BLUE_TERRA, VOX_UNLOADED)
+        col_by_code: Dict[int, List[List[int]]] = {c: [[0] * self.D for _ in range(self.W)] for c in codes}
+        upper_air_cols = [[0] * self.D for _ in range(self.W)]
+        masonry_cols = [[0] * self.D for _ in range(self.W)]
+        masonry_set = {VOX_SANDSTONE, VOX_CARVED, VOX_ORANGE_TERRA, VOX_BLUE_TERRA}
+
+        for x in range(self.W):
+            plane = raw[x]
+            for z in range(self.D):
+                col = plane[z]
+                m_cnt = 0
+                ua_cnt = 0
+                for y, v in enumerate(col):
+                    if v in col_by_code:
+                        col_by_code[v][x][z] += 1
+                    if v in masonry_set:
+                        m_cnt += 1
+                    if y >= mid_h and v == VOX_AIR:
+                        ua_cnt += 1
+                masonry_cols[x][z] = m_cnt
+                upper_air_cols[x][z] = ua_cnt
+
+        self._sat: Dict[int, List[List[int]]] = {
+            c: _build_2d_sat_from_cols(self.W, self.D, col_by_code[c]) for c in codes
+        }
+        self._upper_air_sat = _build_2d_sat_from_cols(self.W, self.D, upper_air_cols)
+        self._masonry_sat = _build_2d_sat_from_cols(self.W, self.D, masonry_cols)
 
     def _rect_sum(self, code: int, x0: int, z0: int, x1_incl: int, z1_incl: int) -> int:
         s = self._sat[code]
-        return int(s[x1_incl + 1, z1_incl + 1] - s[x0, z1_incl + 1] - s[x1_incl + 1, z0] + s[x0, z0])
+        return s[x1_incl + 1][z1_incl + 1] - s[x0][z1_incl + 1] - s[x1_incl + 1][z0] + s[x0][z0]
 
     def scan_21x21_windows(self) -> List[PyramidWindowMatch]:
         size = self.PYRAMID_SIZE
         results: List[PyramidWindowMatch] = []
-        # Require 1-block outer ring inside grid bounds
         for x0 in range(1, self.W - size):
             x1 = x0 + size - 1
             for z0 in range(1, self.D - size):
                 z1 = z0 + size - 1
 
-                # Fail-Closed: zero unloaded voxels inside extended 23x23 envelope
                 if self._rect_sum(VOX_UNLOADED, x0 - 1, z0 - 1, x1 + 1, z1 + 1) > 0:
                     continue
 
@@ -1000,17 +1055,14 @@ class IntegralPyramidFootprintScanner:
                 if blue < 1 or orange < 6 or carved < 4 or sandstone < 80:
                     continue
 
-                # 1) All 4 boundary walls of the 21x21 base must have solid masonry (locks exact 21x21 alignment)
                 ms = self._masonry_sat
-                wall_w = int(ms[x0 + 1, z1 + 1] - ms[x0, z1 + 1] - ms[x0 + 1, z0] + ms[x0, z0])
-                wall_e = int(ms[x1 + 1, z1 + 1] - ms[x1, z1 + 1] - ms[x1 + 1, z0] + ms[x1, z0])
-                wall_n = int(ms[x1 + 1, z0 + 1] - ms[x0, z0 + 1] - ms[x1 + 1, z0] + ms[x0, z0])
-                wall_s = int(ms[x1 + 1, z1 + 1] - ms[x0, z1 + 1] - ms[x1 + 1, z1] + ms[x0, z1])
+                wall_w = ms[x0 + 1][z1 + 1] - ms[x0][z1 + 1] - ms[x0 + 1][z0] + ms[x0][z0]
+                wall_e = ms[x1 + 1][z1 + 1] - ms[x1][z1 + 1] - ms[x1 + 1][z0] + ms[x1][z0]
+                wall_n = ms[x1 + 1][z0 + 1] - ms[x0][z0 + 1] - ms[x1 + 1][z0] + ms[x0][z0]
+                wall_s = ms[x1 + 1][z1 + 1] - ms[x0][z1 + 1] - ms[x1 + 1][z1] + ms[x0][z1]
                 if min(wall_w, wall_e, wall_n, wall_s) < 30:
                     continue
 
-                # 2) Outer 1-block perimeter ring must contain ZERO pyramid ornamental blocks,
-                #    AND upper half above sand-dune burial must be >= 75% AIR
                 ring_ornament = (
                     (self._rect_sum(VOX_ORANGE_TERRA, x0 - 1, z0 - 1, x1 + 1, z1 + 1) - orange)
                     + (self._rect_sum(VOX_BLUE_TERRA, x0 - 1, z0 - 1, x1 + 1, z1 + 1) - blue)
@@ -1019,20 +1071,17 @@ class IntegralPyramidFootprintScanner:
                 if ring_ornament > 0:
                     continue
                 ua = self._upper_air_sat
-                inner_ua = int(ua[x1 + 1, z1 + 1] - ua[x0, z1 + 1] - ua[x1 + 1, z0] + ua[x0, z0])
-                outer_ua = int(ua[x1 + 2, z1 + 2] - ua[x0 - 1, z1 + 2] - ua[x1 + 2, z0 - 1] + ua[x0 - 1, z0 - 1])
+                inner_ua = ua[x1 + 1][z1 + 1] - ua[x0][z1 + 1] - ua[x1 + 1][z0] + ua[x0][z0]
+                outer_ua = ua[x1 + 2][z1 + 2] - ua[x0 - 1][z1 + 2] - ua[x1 + 2][z0 - 1] + ua[x0 - 1][z0 - 1]
                 ring_ua = outer_ua - inner_ua
                 ring_cells_upper = (23 * 23 - 21 * 21) * (self.H - (self.H // 2))
                 if ring_ua < int(0.75 * ring_cells_upper):
                     continue
 
-                # Central 3x3 chamber check for blue terracotta centerpiece at (x0+10, z0+10)
                 center_blue = self._rect_sum(VOX_BLUE_TERRA, x0 + 9, z0 + 9, x0 + 11, z0 + 11)
                 if center_blue < 1:
                     continue
 
-                # Disambiguate compatible rotations via twin-tower carved/orange terracotta asymmetry
-                # North (-Z), East (+X), South (+Z), West (-X) front facades:
                 north_sig = self._rect_sum(VOX_ORANGE_TERRA, x0, z0, x1, z0 + 4) + self._rect_sum(VOX_CARVED, x0, z0, x1, z0 + 4)
                 south_sig = self._rect_sum(VOX_ORANGE_TERRA, x0, z1 - 4, x1, z1) + self._rect_sum(VOX_CARVED, x0, z1 - 4, x1, z1)
                 west_sig = self._rect_sum(VOX_ORANGE_TERRA, x0, z0, x0 + 4, z1) + self._rect_sum(VOX_CARVED, x0, z0, x0 + 4, z1)
@@ -1045,7 +1094,6 @@ class IntegralPyramidFootprintScanner:
                     "COUNTERCLOCKWISE_90": east_sig,
                 }
                 max_sig = max(side_scores.values())
-                # Conservative retention: keep all rotations within 80% of maximum tower signature
                 compat = tuple(rot for rot, sc in side_scores.items() if sc >= max(1, int(0.8 * max_sig)))
 
                 results.append(PyramidWindowMatch(
@@ -1057,11 +1105,6 @@ class IntegralPyramidFootprintScanner:
                 ))
         return results
 
-
-# ---------------------------------------------------------------------------
-# 5. Enhancement #5: MisRobustTerrainAudit
-#    (Branch-and-Bound Maximum Independent Set + Canopy-Aware Quantile Audit)
-# ---------------------------------------------------------------------------
 
 class RobustTerrainVerdict(enum.Enum):
     CONDITIONAL_EXACT_MATCH_UNVERIFIED = "CONDITIONAL_EXACT_MATCH_UNVERIFIED"
@@ -1075,7 +1118,7 @@ class RobustTerrainVerdict(enum.Enum):
 class TerrainSample16:
     chunk_x: int
     chunk_z: int
-    surface_heights: Tuple[int, ...]  # 16 quart-center WORLD_SURFACE heights
+    surface_heights: Tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -1101,12 +1144,6 @@ class RobustTerrainReport:
 
 
 class MisRobustTerrainAudit:
-    """
-    1. Replaces lexicographical greedy chunk selection in P38TerrainCandidateAudit with
-       Minimum-Degree + Branch-and-Bound Maximum Independent Set (MIS) on Chebyshev >= 64 graph.
-    2. Separates positive canopy/snow height perturbations (obs >= pred) from bedrock noise
-       contradictions while preserving exact match priority and strict unverified invariants.
-    """
 
     MIN_SEPARATION_CHUNKS = 64
 
@@ -1120,7 +1157,6 @@ class MisRobustTerrainAudit:
         if n <= 1:
             return list(ordered)
 
-        # Build adjacency bitmasks (edge if Chebyshev distance < min_sep)
         adj = [0] * n
         for i in range(n):
             xi, zi = ordered[i].chunk_x, ordered[i].chunk_z
@@ -1129,12 +1165,10 @@ class MisRobustTerrainAudit:
                     adj[i] |= (1 << j)
                     adj[j] |= (1 << i)
 
-        # Initial lower bound via Minimum-Degree Greedy heuristic (Provably >= Halldorsson bound)
         rem_mask = (1 << n) - 1
         greedy_mask = 0
         cur = rem_mask
         while cur:
-            # Pick vertex in `cur` with minimum degree inside `cur`
             best_v = -1
             best_deg = n + 1
             m = cur
@@ -1152,7 +1186,6 @@ class MisRobustTerrainAudit:
         best_mask = greedy_mask
         best_size = greedy_mask.bit_count()
 
-        # Exact Branch-and-Bound MIS for N <= 64 with budget cap
         nodes_visited = 0
         MAX_BNB_NODES = 8192
 
@@ -1170,7 +1203,6 @@ class MisRobustTerrainAudit:
                     best_mask = chosen_mask
                 return
 
-            # Pick minimum-degree vertex u in avail_mask
             best_u = -1
             best_deg = n + 1
             m = avail_mask
@@ -1185,14 +1217,11 @@ class MisRobustTerrainAudit:
                         break
                 m ^= lsb
 
-            # Forced inclusion when isolated in remaining subgraph!
             if best_deg == 0:
                 bnb(chosen_mask | (1 << best_u), chosen_cnt + 1, avail_mask & ~(1 << best_u))
                 return
 
-            # Branch 1: Include best_u
             bnb(chosen_mask | (1 << best_u), chosen_cnt + 1, avail_mask & ~((1 << best_u) | adj[best_u]))
-            # Branch 2: Exclude best_u
             bnb(chosen_mask, chosen_cnt, avail_mask & ~(1 << best_u))
 
         if n <= 64:
@@ -1206,20 +1235,13 @@ class MisRobustTerrainAudit:
         pred: Tuple[int, ...],
         max_canopy_height: int = 18,
     ) -> Tuple[int, int, float, bool]:
-        """
-        Returns (exact_bad_cells, negative_dip_cells, trimmed_abs_err, canopy_compatible).
-        In Minecraft WORLD_SURFACE, trees/snow/bamboo elevate obs >= pred by 1..18 blocks on a subset
-        of columns, whereas a wrong seed produces bidirectional positive & negative bedrock mismatches.
-        """
         diffs = [o - p for o, p in zip(obs, pred)]
         exact_bad = sum(1 for d in diffs if d != 0)
-        # Allow at most 0 negative dips below -1 (bare ground cannot spontaneously drop unless excavated)
         neg_dips = sum(1 for d in diffs if d < 0)
         excessive_pos = sum(1 for d in diffs if d > max_canopy_height)
         zero_matches = sum(1 for d in diffs if d == 0)
 
         abs_sorted = sorted(abs(d) for d in diffs)
-        # Lower-half (50% bare-ground quantile) MAE: if >= 6 of 16 columns hit bare ground, lower-half MAE ~ 0
         lower_half_mae = sum(abs_sorted[:8]) / 8.0
 
         canopy_ok = (neg_dips == 0) and (excessive_pos == 0) and (zero_matches >= 6) and (lower_half_mae <= 0.5)
@@ -1244,8 +1266,6 @@ class MisRobustTerrainAudit:
                 ),
             )
 
-        fit_chunks = selected[:2]
-        holdout_chunks = selected[2:]
         results: List[RobustTerrainCandidateResult] = []
 
         for seed in candidate_seeds:

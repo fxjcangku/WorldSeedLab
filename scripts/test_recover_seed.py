@@ -57,7 +57,7 @@ class SeedRecoveryPreflightTest(unittest.TestCase):
             with ZipFile(path, "w") as archive:
                 for i in range(3):
                     archive.writestr(f"client-footprint-{i}.properties", "UNVERIFIED\n")
-            gradle_batch = r"D:\Local Tools\Gradle\bin\gradle.bat"
+            gradle_batch = r"D:\Local Tools\Gradle\\bin\gradle.bat"
             executables = {"gradle.bat": gradle_batch, "z3": r"D:\Local Tools\Z3\z3.exe"}
             for mode in ([], ["--unknown-salt"]):
                 with self.subTest(mode=mode), \
@@ -75,7 +75,6 @@ class SeedRecoveryPreflightTest(unittest.TestCase):
                 for i in range(3):
                     archive.writestr(f"client-footprint-{i}.properties", "UNVERIFIED\n")
             output = io.StringIO()
-            # 这里只验证显式授权与进程参数；真实栅格/Z3由Java及真实Minecraft测试验证。
             with patch("recover_seed.shutil.which", return_value="local-tool"), \
                     patch("recover_seed.subprocess.run") as run, redirect_stdout(output):
                 run.return_value.returncode = 0
@@ -115,6 +114,7 @@ class SeedRecoveryPreflightTest(unittest.TestCase):
             command = run.call_args.args[0]
             self.assertIn("-PrecoverySalts=14357617", command)
             self.assertFalse(any("recoverySaltMode" in arg for arg in command))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="wsl-recovery-test-")
         self.folder = Path(self.temp.name)
@@ -163,8 +163,8 @@ class SeedRecoveryPreflightTest(unittest.TestCase):
         self.assertEqual(csv.count(",HOLDOUT\n"), 2)
         self.assertNotIn("CONTROL_WORLD_OBSERVED", csv)
 
-    def test_three_supported_versions_keep_their_own_evidence_scope(self):
-        for version in ("26.1.2", "26.2", "26.3"):
+    def test_supported_versions_keep_their_own_evidence_scope(self):
+        for version in ("26.2", "26.3"):
             with self.subTest(version=version):
                 rows = [dict(value, client_version=version) for value in self.rows]
                 controlled_zip(self.archive, rows)
@@ -175,8 +175,8 @@ class SeedRecoveryPreflightTest(unittest.TestCase):
                 self.assertEqual(prepared.selected_count, 5)
 
     def test_supported_versions_cannot_be_mixed_or_relabelled(self):
-        for source in ("26.1.2", "26.2", "26.3"):
-            for target in ("26.1.2", "26.2", "26.3"):
+        for source in ("26.2", "26.3"):
+            for target in ("26.2", "26.3"):
                 if source == target:
                     continue
                 with self.subTest(source=source, target=target):

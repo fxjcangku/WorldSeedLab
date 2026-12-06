@@ -90,22 +90,20 @@ class Full64Audit(unittest.TestCase):
 
     def test_complete_synthetic_coverage(self):
         report = self.aggregate()
-        self.assertEqual(set(report["versions"]), {"26.1.2", "26.2", "26.3"})
+        self.assertEqual(set(report["versions"]), {"26.2", "26.3"})
         for version in VERSIONS:
             self.assertEqual(report["versions"][version]["evaluatedHigh16"], 65536)
             self.assertTrue(report["versions"][version]["uniqueInSpecifiedModel"])
 
-    def test_all_48_synthetic_shards_required_for_three_version_job(self):
+    def test_all_32_synthetic_shards_required_for_dual_version_job(self):
         write_fixture(self.root, self.fixture_root, 16)
         report = self.aggregate(16)
-        self.assertEqual(sum(item["shards"] for item in report["versions"].values()), 48)
+        self.assertEqual(sum(item["shards"] for item in report["versions"].values()), 32)
         (self.root / "26.3" / "shard-15.properties").unlink()
         with self.assertRaises(ValueError):
             self.aggregate(16)
 
     def test_independent_version_sources_may_have_identical_csv_bytes(self):
-        # 真实26.3独立生成也可能恰好与旧版群系一致；身份来自分版本来源，
-        # 不能把“哈希必须不同”当作独立生成的证明。
         data = json.loads(self.manifest.read_text(encoding="utf-8"))
         contents = (self.fixture_root / "vanilla_26.2_seed2731_quart.csv").read_bytes()
         shared_sha = hashlib.sha256(contents).hexdigest()
@@ -120,10 +118,10 @@ class Full64Audit(unittest.TestCase):
         self.manifest.write_text(json.dumps(data), encoding="utf-8")
         report = self.aggregate()
         self.assertEqual({item["evidenceSha256"] for item in report["versions"].values()}, {shared_sha})
-        self.assertEqual(len({item["evidenceSourceRun"] for item in report["versions"].values()}), 3)
+        self.assertEqual(len({item["evidenceSourceRun"] for item in report["versions"].values()}), 2)
 
     def test_missing_shard_rejected(self):
-        (self.root / "26.1.2" / "shard-01.properties").unlink()
+        (self.root / "26.2" / "shard-01.properties").unlink()
         with self.assertRaises(ValueError):
             self.aggregate()
 

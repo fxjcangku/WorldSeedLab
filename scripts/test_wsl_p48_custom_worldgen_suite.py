@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """
-Unit Tests & Benchmarks for P48 Multi-Dimension Custom-Terrain Seed Cracking Suite
+Unit Tests and Benchmarks for P48 Multi-Dimension Custom-Terrain Seed Cracking Suite
 """
 
-import json
 import random
 import unittest
-import numpy as np
 
 from wsl_p48_custom_worldgen_suite import (
     BlindBiomeObservation,
@@ -23,7 +21,6 @@ class TestP48CustomWorldgenSuite(unittest.TestCase):
 
     def test_1_blind_spacing_and_unknown_salt_deconvolution(self) -> None:
         self.assertEqual(SUPPORTED_MC_VERSIONS, ("26.2", "26.3"))
-        # Simulate a custom server datapack with spacing=28, separation=8 (bound=20), secret salt=99887766
         rng = random.Random(2026)
         secret_spacing = 28
         secret_bound = 20
@@ -32,14 +29,12 @@ class TestP48CustomWorldgenSuite(unittest.TestCase):
             for rz in range(-2, 3):
                 chunks.append((rx * secret_spacing + rng.randint(0, secret_bound - 1),
                                rz * secret_spacing + rng.randint(0, secret_bound - 1)))
-        # Ensure max offset 19 appears at least once
         chunks[0] = ((-3) * secret_spacing + 19, (-2) * secret_spacing + 18)
 
         ests = BlindSaltAndSpacingSolver.infer_grid_spacing_and_separation(chunks)
         self.assertEqual(ests[0].estimated_spacing, 28)
         self.assertEqual(ests[0].estimated_bound, 20)
 
-        # Cross-structure datapack preset resolution
         true_ws48 = 0x55AA_1122_3344
         presets = {
             "terralith_plus_incendium": {"custom:shrine": 81234567, "incendium:sanctum": 44556677},
@@ -54,8 +49,6 @@ class TestP48CustomWorldgenSuite(unittest.TestCase):
         self.assertEqual(res[0].resolved_world_seed48, true_ws48)
 
     def test_2_blind_custom_biome_anova_cracker_without_json(self) -> None:
-        # Server runs 3 secret custom biomes ("srv:ash_peaks", "srv:void_oasis", "srv:frost_rift")
-        # User does NOT have the server's custom biome JSON!
         true_low48 = 0x1234_5678_9ABC
         true_high16 = 0x01A7
         true_full64 = (true_high16 << 48) | true_low48
@@ -73,7 +66,6 @@ class TestP48CustomWorldgenSuite(unittest.TestCase):
                 return tuple(out)
             return sample6d
 
-        # Hidden server ground-truth classifier (unknown to client!)
         true_router = mock_climate_router(true_full64)
         obs_list = []
         for idx in range(600):
@@ -88,7 +80,6 @@ class TestP48CustomWorldgenSuite(unittest.TestCase):
             if len(obs_list) >= 18:
                 break
 
-        # Crack across 512 candidate high16 values WITHOUT knowing the custom JSON thresholds!
         crack = BlindCustomBiomeAnovaCracker.crack_high16_without_json(
             low48=true_low48,
             observations=obs_list,
@@ -104,7 +95,6 @@ class TestP48CustomWorldgenSuite(unittest.TestCase):
         true_high16 = 0x02C4
         true_ws64 = (true_high16 << 48) | true_low48
 
-        # Collect 36 Nether roof bedrock observations at y=123 (p=0.20, high entropy!)
         flo, fhi = XoroshiroPositionalGradientSolver.world_to_gradient_factory_seed(true_ws64, "minecraft:bedrock_roof")
         obs = []
         for i in range(44):
@@ -123,7 +113,6 @@ class TestP48CustomWorldgenSuite(unittest.TestCase):
         self.assertEqual(verdict, XoroshiroPositionalGradientSolver.GradientVerdict.MATCHED_CONSISTENT)
         self.assertEqual(hits, [true_ws64])
 
-        # Simulate custom flat-bedrock plugin (all y=123 forced False -> contradicts holdout/fit!)
         flat_obs = [XoroshiroPositionalGradientSolver.StrataObservation(i, 123, i * 3, True, is_holdout=(i >= 20)) for i in range(28)]
         v_flat, hits_flat = XoroshiroPositionalGradientSolver.filter_high16_by_strata(
             true_low48, "minecraft:bedrock_roof", 127, 122, flat_obs, range(1024)
