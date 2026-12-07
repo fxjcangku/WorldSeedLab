@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 918 56" width="918" height="56" role="img" aria-label="WorldSeedLab Status Badges">
+  <defs>
+    <linearGradient id="pillBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#132238"/>
+      <stop offset="100%" stop-color="#0B1424"/>
+    </linearGradient>
+    <linearGradient id="accentBlue" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="accentTeal" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0D9488"/>
+      <stop offset="100%" stop-color="#2DD4BF"/>
+    </linearGradient>
+    <linearGradient id="accentViolet" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7C3AED"/>
+      <stop offset="100%" stop-color="#A855F7"/>
+    </linearGradient>
+    <linearGradient id="accentAmber" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#D97706"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, Segoe UI, PingFang SC, Microsoft YaHei, sans-serif" font-weight="700" font-size="12">
+    <rect x="10" y="8" width="214" height="40" rx="10" fill="url(#pillBg)" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1.2"/>
+    <rect x="112" y="13" width="106" height="30" rx="7" fill="url(#accentBlue)"/>
+    <text x="61" y="32.5" text-anchor="middle" fill="#CBD5E1" letter-spacing="0.6">MINECRAFT</text>
+    <text x="165" y="32.5" text-anchor="middle" fill="#FFFFFF">26.2  26.3</text>
+
+    <rect x="238" y="8" width="214" height="40" rx="10" fill="url(#pillBg)" stroke="#2DD4BF" stroke-opacity="0.45" stroke-width="1.2"/>
+    <rect x="340" y="13" width="106" height="30" rx="7" fill="url(#accentTeal)"/>
+    <text x="289" y="32.5" text-anchor="middle" fill="#CBD5E1" letter-spacing="0.6">LOADER</text>
+    <text x="393" y="32.5" text-anchor="middle" fill="#042F2E">FABRIC</text>
+
+    <rect x="466" y="8" width="214" height="40" rx="10" fill="url(#pillBg)" stroke="#A855F7" stroke-opacity="0.45" stroke-width="1.2"/>
+    <rect x="568" y="13" width="106" height="30" rx="7" fill="url(#accentViolet)"/>
+    <text x="517" y="32.5" text-anchor="middle" fill="#CBD5E1" letter-spacing="0.6">JAVA</text>
+    <text x="621" y="32.5" text-anchor="middle" fill="#FFFFFF">25+</text>
+
+    <rect x="694" y="8" width="214" height="40" rx="10" fill="url(#pillBg)" stroke="#F59E0B" stroke-opacity="0.45" stroke-width="1.2"/>
+    <rect x="796" y="13" width="106" height="30" rx="7" fill="url(#accentAmber)"/>
+    <text x="745" y="32.5" text-anchor="middle" fill="#CBD5E1" letter-spacing="0.6">STATUS</text>
+    <text x="849" y="32.5" text-anchor="middle" fill="#1C1917">TESTING</text>
+  </g>
+</svg>

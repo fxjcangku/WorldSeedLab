@@ -1,8 +1,1 @@
 blank_issues_enabled: false
-contact_links:
-  - name: 下载最新版本（GitHub Releases）
-    url: https://github.com/fxjcangku/WorldSeedLab/releases
-    about: 前往 Releases 页面获取 Minecraft 26.2 / 26.3 正式模组 JAR
-  - name: 查看使用与兼容文档
-    url: https://github.com/fxjcangku/WorldSeedLab/tree/main/docs
-    about: 查阅安装指南、F9 工作台指令手册与常见问题解答

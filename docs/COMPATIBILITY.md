@@ -1,23 +1,23 @@
-# 服务端核心与地形包兼容性说明
+# 服务端与地形兼容性说明
 
-## 1. 服务端核心与代理识别
+## 服务端核心与代理适配
 
-WorldSeedLab 在客户端侧仅通过已同步的内存标识与注册表进行**零发包被动识别**，覆盖以下主流核心与代理：
+| 类型 | 支持列表 | 专项兼容机制 |
+| :--- | :--- | :--- |
+| 原生与模组端 | Vanilla Fabric Quilt NeoForge Arclight | 支持大型模组服高地下装饰索引 0 到 127 自动校准 |
+| 插件与高性能端 | Spigot Paper Purpur Folia Pufferfish Leaves Leaf | 支持单层平坦基岩检测 自定义 32 位结构盐及局部种子覆写隔离 |
+| 跨服群组代理 | Velocity BungeeCord | 切子服 跨维度与重生严格独立分桶 避免异源世界样本混染 |
 
-- **原版与模组核心**：Vanilla、Fabric、Quilt、NeoForge、Arclight
-- **Bukkit / Spigot 生态核心**：Spigot、Paper、Purpur、Folia、Pufferfish、Leaves、Leaf
-- **群组代理层**：Velocity、BungeeCord
+## 常见复杂配置自适应机制
 
-## 2. 常见魔改与防护场景自适应
+### 单层平坦基岩自动切换
 
-### 单层平坦基岩（Paper / Folia / Purpur）
-当服务端开启 `generate-flat-bedrock: true` 导致主世界 `Y=-63..-60` 或下界 `Y=1..4` 无自然基岩渐变时，WorldSeedLab 会自动将对应维度的基岩通道标记为禁用，并无缝切换至主世界 `Y=0..8` 深板岩过渡层及自然地牢苔石地板通道，避免误判或卡死。
+当服务端在主世界或下界开启单层平坦基岩时 客户端自动检测底层基岩分布并将该维度基岩通道标记为平坦模式 无缝切换至主世界 Y 0 到 8 深板岩过渡层与自然地牢苔石地板通道完成 64 位种子锁死
 
-### 跨维度独立种子与局部覆写（Purpur / Velocity）
-当检测到末地黑曜石柱与主世界通道无法统一时（常见于 Purpur 独立覆写末地柱种子或 Velocity 独立末地子服），系统会自动解除跨维度硬绑定，分别在各自维度独立完成分析，互不干扰。
+### 跨维度与局部种子覆写防投毒
 
-### 大型模组服特征索引漂移（NeoForge / Fabric / Arclight）
-大型整合包新增大量地下特征时，地牢刷怪笼的装饰序号往往超过原版默认值。WorldSeedLab 已将自动校准上限扩展至 `0..127`，并可结合客户端实测到的自然刷怪笼自动锁定真实装饰步进。
+当服务端对末地黑曜石柱或地牢启用了独立随机种子覆写或跨子服异源维度时 编排器会自动隔离异常通道 防止单个被覆写特征拖垮主世界总种子求解 在主世界总种子验真通过后仍正常输出结果并清晰标注局部覆写状态
 
 ### 地形数据包指纹识别
-内建识别 `terralith`、`tectonic`、`iris`、`lithosphere`、`incendium`、`nullscape`、`stellaris`、`terra` 等命名空间，并自动统计未知自定义群系数量与维度高度区间（`minY`、`height`、`logicalHeight`）。
+
+客户端通过只读扫描已同步群系注册表命名空间与维度高度自动识别 `Terralith` `Tectonic` `Iris` `Lithosphere` `Incendium` `Nullscape` `Stellaris` `Terra` 以及其他未知自定义地形包 并据此跳过受地形替换干扰的通道
